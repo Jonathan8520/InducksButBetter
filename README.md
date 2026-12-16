@@ -115,6 +115,8 @@ l'allocation quotidienne est plafonnée sans facturation possible.
 ## Crédits
 
 - Données : le projet [I.N.D.U.C.K.S.](https://inducks.org) et ses bénévoles.
+- Images : servies par Inducks ; quand inducks.org ne répond pas, le site les demande à
+  [Duck Database](https://duckdatabase.org), un autre site de fans qui en garde une copie.
 - Projet d'origine : [WizyxGH/InducksButBetter](https://github.com/WizyxGH/InducksButBetter).
 
 Site de fans non officiel, sans lien avec The Walt Disney Company.

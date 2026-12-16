@@ -1,5 +1,5 @@
 /**
- * Vocabulaire Inducks : rôles, types d'histoire, images, pays et langues.
+ * Vocabulaire Inducks : rôles, types d'histoire, pays et langues (les images : images.ts).
  */
 import i18n from "../i18n";
 
@@ -73,47 +73,6 @@ export function rolesLabel(roles: string[]): string {
 export const KINDS = ["n", "k", "g", "c", "i", "t", "a", "f", "q", "P", "L"] as const;
 export const kindLabel = (k: unknown) =>
   typeof k === "string" && k ? i18n.t(`kinds.${k}`, { defaultValue: k }) : "";
-
-// --- Images -------------------------------------------------------------------------------
-// La colonne `img` vaut « 2021/12/x.jpg » (site webusers, le plus fréquent) ou
-// « site|chemin ». Les images passent par hr.php, le service de redimensionnement
-// d'Inducks, qui répond sans contrôle anti-robot et pose le bon référent.
-
-const OUTDUCKS = "https://outducks.org";
-
-function sourceUrl(img: string): { site: string; path: string } {
-  const i = img.indexOf("|");
-  if (i === -1) return { site: "webusers", path: img };
-  return { site: img.slice(0, i), path: img.slice(i + 1) };
-}
-
-function hr(url: string, small: boolean) {
-  return `https://inducks.org/hr.php?image=${encodeURIComponent(url)}${small ? "&normalsize=1" : ""}`;
-}
-
-/** Vignette légère (listes, grilles). */
-export function thumbUrl(img: unknown): string | null {
-  if (typeof img !== "string" || !img) return null;
-  const { site, path } = sourceUrl(img);
-  if (site.startsWith("thumbnails")) return hr(`${OUTDUCKS}/${site}/${path}`, true);
-  return hr(`${OUTDUCKS}/thumbnails/${site}/${path}`, true);
-}
-
-/** Image en taille réelle (zoom). */
-export function fullUrl(img: unknown): string | null {
-  if (typeof img !== "string" || !img) return null;
-  const { site, path } = sourceUrl(img);
-  if (site === "webusers") return hr(`${OUTDUCKS}/webusers/webusers/${path}`, false);
-  return hr(`${OUTDUCKS}/${site}/${path}`, false);
-}
-
-/** Image intermédiaire (fiche d'histoire, couverture d'un numéro). */
-export function mediumUrl(img: unknown): string | null {
-  if (typeof img !== "string" || !img) return null;
-  const { site, path } = sourceUrl(img);
-  if (site === "webusers") return hr(`${OUTDUCKS}/webusers/webusers/${path}`, true);
-  return hr(`${OUTDUCKS}/${site}/${path}`, true);
-}
 
 // --- Pays et langues -----------------------------------------------------------------------
 

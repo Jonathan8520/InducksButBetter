@@ -8,7 +8,7 @@ import { Facts, Page, Section } from "../components/page";
 import { Breadcrumbs } from "../components/page";
 import { InducksText } from "../components/InducksText";
 import { ShareButton } from "../components/ShareButton";
-import { Cover, Avatar } from "../components/ui/Media";
+import { Cover, Avatar, FullImage } from "../components/ui/Media";
 import { Code, CountryTag, KindTag } from "../components/ui/Badges";
 import { IconButton } from "../components/ui/Button";
 import { Disclosure, Segmented } from "../components/ui/Controls";
@@ -17,7 +17,7 @@ import { ErrorState, NotFound, Skeleton } from "../components/ui/States";
 import { storyDetail, storyPublications, type Publication, type StoryDetail } from "../data/stories";
 import { decodeSegment, inducksUrl, routes } from "../lib/routes";
 import { formatDate, formatNumber } from "../lib/format";
-import { countryName, fullUrl, kindLabel, languageName, rolesLabel } from "../lib/inducks";
+import { countryName, kindLabel, languageName, rolesLabel } from "../lib/inducks";
 import { collection, ownsIssue } from "../lib/collection";
 import { useHomeCountry } from "../lib/homeCountry";
 import { recordVisit, ui } from "../lib/ui";
@@ -507,7 +507,7 @@ export default function Story() {
 
       <Dialog open={zoom} onClose={() => setZoom(false)} title={s.title} size="xl" className="zoom">
         <div className="zoom__body">
-          <img src={fullUrl(s.img) ?? undefined} alt={t("story.firstPage", { title: s.title })} referrerPolicy="no-referrer" />
+          <FullImage img={s.img} alt={t("story.firstPage", { title: s.title })} />
         </div>
       </Dialog>
     </Page>

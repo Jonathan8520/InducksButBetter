@@ -3,6 +3,7 @@ import { ftsTrigram, ftsWords, highlight, norm, packCode } from "../text";
 import { decodeSegment, routes, splitIssue } from "../routes";
 import { parseCollection } from "../collection";
 import { extractSql, isReadOnly } from "../ai";
+import { duckDatabaseUrl, imageSources, inducksDownVersion, isInducksUrl, reportImage, subscribeInducksDown, thumbUrl } from "../images";
 
 describe("text", () => {
   it("normalise casse et accents comme le script de construction", () => {
@@ -77,3 +78,64 @@ describe("liste de manques", () => {
     expect(compactNumbers([])).toBe("");
   });
 });
+
+describe("images", () => {
+  const img = "2026/03/us_cbdl_31a_001.jpg";
+  const original = encodeURIComponent("https://outducks.org/webusers/webusers/2026/03/us_cbdl_31a_001.jpg");
+
+  it("demande l'image d'origine à Duck Database, jamais la vignette d'Inducks", () => {
+    expect(duckDatabaseUrl(img, "thumb")).toBe(`https://duckdatabase.org/api/catalog-image?image=${original}&width=320`);
+    expect(duckDatabaseUrl(img, "medium")).toBe(`https://duckdatabase.org/api/catalog-image?image=${original}&width=640`);
+    expect(duckDatabaseUrl(img, "full")).toBe(`https://duckdatabase.org/api/catalog-image?image=${original}`);
+    expect(duckDatabaseUrl("it|tg/0209/it_tg_0209a_001.jpg", "thumb")).toContain(
+      encodeURIComponent("https://outducks.org/it/tg/0209/it_tg_0209a_001.jpg"),
+    );
+    expect(duckDatabaseUrl(null, "thumb")).toBeNull();
+  });
+
+  it("essaie Inducks d'abord, puis Duck Database ; l'inverse après plusieurs échecs d'Inducks", () => {
+    const now = 1_000_000;
+    const [first, second] = imageSources(img, "thumb", now);
+    expect(first).toBe(thumbUrl(img));
+    expect(second).toBe(duckDatabaseUrl(img, "thumb"));
+    expect(imageSources("", "thumb", now)).toEqual([]);
+
+    // Un échec isolé ne change rien ; trois d'affilée, si.
+    reportImage(first, false, now);
+    expect(imageSources(img, "thumb", now)[0]).toBe(first);
+    reportImage(first, true, now);
+    reportImage(first, false, now);
+    reportImage(first, false, now);
+    expect(imageSources(img, "thumb", now)[0]).toBe(first);
+    reportImage(first, false, now);
+    expect(imageSources(img, "thumb", now)[0]).toBe(second);
+    // Les échecs de Duck Database ne comptent pas pour Inducks.
+    reportImage(second, false, now);
+    expect(imageSources(img, "thumb", now)[0]).toBe(second);
+    // Quelques minutes plus tard, Inducks repasse en premier.
+    expect(imageSources(img, "thumb", now + 6 * 60_000)[0]).toBe(first);
+    // Une image servie par Inducks remet l'ordre normal tout de suite.
+    reportImage(first, true, now);
+    expect(imageSources(img, "thumb", now)[0]).toBe(first);
+  });
+});
+
+describe("images : passage en panne", () => {
+  it("prévient une seule fois les images en attente quand Inducks passe en panne", () => {
+    const img = "2020/01/x.jpg";
+    const now = 50_000_000;
+    const inducks = imageSources(img, "thumb", now + DAY)[0];
+    reportImage(inducks, true, now); // état propre
+    let calls = 0;
+    const stop = subscribeInducksDown(() => calls++);
+    const before = inducksDownVersion();
+    for (let i = 0; i < 5; i++) reportImage(inducks, false, now);
+    expect(calls).toBe(1);
+    expect(inducksDownVersion()).toBe(before + 1);
+    expect(isInducksUrl(inducks)).toBe(true);
+    expect(isInducksUrl(duckDatabaseUrl(img, "thumb"))).toBe(false);
+    stop();
+    reportImage(inducks, true, now);
+  });
+});
+const DAY = 86_400_000;

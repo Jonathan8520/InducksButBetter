@@ -6,7 +6,7 @@ import { BookmarkCheck, BookmarkPlus, ChevronLeft, ChevronRight, ExternalLink, M
 import { Breadcrumbs, Facts, Page, Section } from "../components/page";
 import { ShareButton } from "../components/ShareButton";
 import { InducksText } from "../components/InducksText";
-import { Cover } from "../components/ui/Media";
+import { Cover, FullImage } from "../components/ui/Media";
 import { Code, CountryTag } from "../components/ui/Badges";
 import { Button } from "../components/ui/Button";
 import { Dialog } from "../components/ui/Overlay";
@@ -14,7 +14,7 @@ import { ErrorState, NotFound, Skeleton } from "../components/ui/States";
 import { issueDetail, type TocEntry } from "../data/issues";
 import { decodeSegment, inducksUrl, routes } from "../lib/routes";
 import { formatDate, formatNumber } from "../lib/format";
-import { countryName, fullUrl, kindLabel, rolesLabel } from "../lib/inducks";
+import { countryName, kindLabel, rolesLabel } from "../lib/inducks";
 import { collection } from "../lib/collection";
 import { recordVisit, ui } from "../lib/ui";
 
@@ -319,7 +319,7 @@ export default function Issue() {
 
       <Dialog open={zoom} onClose={() => setZoom(false)} title={`${d.publicationTitle} ${d.number}`} size="xl" className="zoom">
         <div className="zoom__body">
-          <img src={fullUrl(d.img) ?? undefined} alt={t("issue.cover", { title: `${d.publicationTitle} ${d.number}` })} referrerPolicy="no-referrer" />
+          <FullImage img={d.img} alt={t("issue.cover", { title: `${d.publicationTitle} ${d.number}` })} />
         </div>
       </Dialog>
     </Page>

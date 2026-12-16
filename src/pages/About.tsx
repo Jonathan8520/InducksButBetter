@@ -31,7 +31,13 @@ export default function About() {
             </a>
             . {t("about.data2")}
           </p>
-          <p>{t("about.data3")}</p>
+          <p>
+            {t("about.data3")}{" "}
+            <a href="https://duckdatabase.org" target="_blank" rel="noreferrer">
+              Duck Database
+            </a>
+            {t("about.data4")}
+          </p>
           <p>
             {t("about.links")} <code>inducks.org/story.php?c=W+OS++386-02</code> →{" "}
             <code>{window.location.host}/story.php?c=W+OS++386-02</code>
