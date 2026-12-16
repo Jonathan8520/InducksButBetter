@@ -41,7 +41,10 @@ env:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    # Ubuntu 24.04 et non ubuntu-latest : depuis le 28/10/2026, ubuntu-latest est Ubuntu 26.04,
+    # que Playwright 1.56 refuse (« does not support chromium on ubuntu26.04 »). Le test dans
+    # le navigateur échouait chaque nuit et plus rien n'était publié.
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     outputs:
       dump: ${{ steps.isv.outputs.dump }}
