@@ -4,7 +4,21 @@ import { decodeSegment, routes, splitIssue } from "../routes";
 import { parseCollection } from "../collection";
 import { extractSql, isReadOnly } from "../ai";
 import { bestKind, groupKindCounts, isKindFilter, kindSql } from "../kinds";
-import { duckDatabaseUrl, imageSources, inducksDownVersion, isInducksUrl, reportImage, subscribeInducksDown, thumbUrl } from "../images";
+import {
+  duckDatabaseUrl,
+  imageSources,
+  inducksDownVersion,
+  isInducksUrl,
+  isSourceDown,
+  mediumUrl,
+  MIRROR,
+  mirrorStatus,
+  mirrorUrl,
+  probeMirror,
+  reportImage,
+  subscribeInducksDown,
+  thumbUrl,
+} from "../images";
 
 describe("text", () => {
   it("normalise casse et accents comme le script de construction", () => {
@@ -167,5 +181,49 @@ describe("types de contenu", () => {
     expect(bestKind(groupKindCounts([]))).toBe("all");
     expect(isKindFilter("covers")).toBe(true);
     expect(isKindFilter("everything")).toBe(false);
+  });
+});
+
+describe("images : notre copie", () => {
+  const img = "it|tg/0209/it_tg_0209a_001.jpg";
+  const reply = (body: string, status = 200) => (async () => new Response(body, { status })) as unknown as typeof fetch;
+  const complete = reply('{"complete": true, "position": 809561, "present": 790000}');
+  const filling = reply('{"complete": false, "position": 1500, "present": 1200}');
+  const ko = (async () => {
+    throw new Error("injoignable");
+  }) as unknown as typeof fetch;
+
+  it("range les vignettes sous /i/<site>/<chemin>.webp, sans chemin piégé", () => {
+    expect(mirrorUrl(img)).toBe(`${MIRROR}/i/it/tg/0209/it_tg_0209a_001.jpg.webp`);
+    expect(mirrorUrl("2026/12/a b.jpg")).toBe(`${MIRROR}/i/webusers/2026/12/a%20b.jpg.webp`);
+    expect(mirrorUrl("webusers|../x.jpg")).toBeNull();
+  });
+
+  it("ne passe en premier qu'une fois vérifiée et complète, et seulement pour les vignettes", async () => {
+    const now = 90_000_000;
+    const lastResort = [thumbUrl(img), duckDatabaseUrl(img, "thumb"), mirrorUrl(img)];
+    // Pas encore vérifiée : en dernier.
+    expect(imageSources(img, "thumb", now)).toEqual(lastResort);
+    // Joignable mais vide (pas encore d'état) ou en train de se remplir : dernier recours.
+    await probeMirror(reply("", 404));
+    expect(mirrorStatus()).toBe("up");
+    expect(imageSources(img, "thumb", now)).toEqual(lastResort);
+    await probeMirror(filling);
+    expect(imageSources(img, "thumb", now)).toEqual(lastResort);
+    await probeMirror(complete);
+    expect(mirrorStatus()).toBe("up");
+    expect(imageSources(img, "thumb", now)).toEqual([mirrorUrl(img), thumbUrl(img), duckDatabaseUrl(img, "thumb")]);
+    expect(imageSources(img, "medium", now)[0]).toBe(mediumUrl(img));
+    expect(imageSources(img, "medium", now).at(-1)).toBe(mirrorUrl(img));
+    expect(isSourceDown(mirrorUrl(img))).toBe(false);
+    // Injoignable : de nouveau en dernier, et les images qui l'attendaient sont prévenues.
+    let calls = 0;
+    const stop = subscribeInducksDown(() => calls++);
+    await probeMirror(ko);
+    stop();
+    expect(mirrorStatus()).toBe("down");
+    expect(calls).toBe(1);
+    expect(isSourceDown(mirrorUrl(img))).toBe(true);
+    expect(imageSources(img, "thumb", now)[0]).toBe(thumbUrl(img));
   });
 });

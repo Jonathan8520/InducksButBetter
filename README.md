@@ -76,6 +76,9 @@ navigateur : React ─► pool de Web Workers SQLite (WASM) ─► VFS HTTP ─�
 - **Garde-fous de construction.** `scripts/check_db.py` vérifie le contenu (entités connues) et
   que les requêtes chaudes passent par un index. Une base qui échoue n'est jamais publiée ; si
   inducks.org ne répond pas, la dernière base valide est republiée.
+- **Images de secours.** Les images viennent d'Inducks (`hr.php`). S'il ne répond plus, le site
+  passe à Duck Database, puis à notre propre copie des vignettes (`mirror/`, sur une VM), qui
+  sert en premier une fois remplie. Voir [mirror/README.md](mirror/README.md).
 
 ## Développer
 

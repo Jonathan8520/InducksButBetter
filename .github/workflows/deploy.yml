@@ -155,6 +155,8 @@ jobs:
           python scripts/split_db.py data/inducks.sqlite dist/db --chunk-kib "$CHUNK_KIB"
           # Titres et images des fiches pour les aperçus de liens (functions/_lib/og.ts).
           python scripts/og_index.py data/inducks.sqlite dist/og
+          # Liste des images utilisées, que la copie de secours des vignettes (mirror/) suit.
+          python scripts/image_list.py data/inducks.sqlite dist/images.txt.gz
           du -sh dist dist/db
           echo "$(find dist -type f | wc -l) fichiers"
 

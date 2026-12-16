@@ -35,9 +35,9 @@ page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
 page.on("console", (m) => {
   if (m.type() === "error" && !/Failed to load resource|ERR_|net::/.test(m.text())) errors.push(`console: ${m.text()}`);
 });
-// Les images viennent d'inducks.org (ou de Duck Database en repli) : inutile de les
-// attendre en CI, ni de solliciter ces sites à chaque construction.
-await context.route(/inducks\.org|outducks\.org|duckdatabase\.org/, (route) => route.abort());
+// Les images viennent d'inducks.org, de notre copie (mirror/) ou de Duck Database :
+// inutile de les attendre en CI, ni de solliciter ces sites à chaque construction.
+await context.route(/inducks\.org|outducks\.org|duckdatabase\.org|sslip\.io/, (route) => route.abort());
 
 let failed = 0;
 for (const [path, selector, extra] of PAGES) {

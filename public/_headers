@@ -6,6 +6,10 @@
   Cache-Control: no-cache
   Access-Control-Allow-Origin: *
 
+/images.txt.gz
+  Cache-Control: no-cache
+  Content-Type: application/gzip
+
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 

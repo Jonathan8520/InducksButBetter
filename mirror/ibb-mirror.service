@@ -1,0 +1,37 @@
+[Unit]
+Description=InducksButBetter : copie de secours des vignettes d'Inducks
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ibb-mirror
+Group=ibb-mirror
+ExecStart=/usr/bin/python3 /opt/ibb-mirror/mirror.py
+Environment=IBB_ROOT=/srv/ibb-images
+Restart=always
+RestartSec=60
+
+# Ne gêne pas les autres programmes de la VM.
+Nice=10
+IOSchedulingClass=idle
+CPUQuota=40%
+MemoryMax=200M
+
+# N'écrit que dans son dossier, sans aucun droit particulier.
+UMask=0022
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/srv/ibb-images
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

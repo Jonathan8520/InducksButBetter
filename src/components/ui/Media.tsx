@@ -4,11 +4,16 @@ import { hue, initials } from "../../lib/text";
 import {
   imageSources,
   inducksDownVersion,
-  isInducksUrl,
+  isSourceDown,
+  probeMirror,
   reportImage,
   subscribeInducksDown,
   type ImageSize,
 } from "../../lib/images";
+
+// Notre copie des vignettes n'est essayée en premier qu'une fois qu'elle a répondu : on la
+// vérifie dès le chargement du site.
+if (typeof window !== "undefined") void probeMirror();
 
 type LoadState = "loading" | "ok" | "error";
 
@@ -43,9 +48,9 @@ function useImage(img: unknown, size: ImageSize) {
     cur = start(key, img, size, down);
     setStored(cur);
   } else if (stored.down !== down) {
-    // Inducks vient d'être jugé en panne : une image qui l'attend passe tout de suite à la
-    // source suivante.
-    const waiting = cur.state === "loading" && isInducksUrl(cur.sources[cur.index]) && cur.index + 1 < cur.sources.length;
+    // Une source vient d'être jugée en panne (Inducks, ou notre copie) : une image qui
+    // l'attend passe tout de suite à la suivante.
+    const waiting = cur.state === "loading" && isSourceDown(cur.sources[cur.index]) && cur.index + 1 < cur.sources.length;
     cur = { ...cur, down, index: waiting ? cur.index + 1 : cur.index };
     setStored(cur);
   }
@@ -74,7 +79,8 @@ function useImage(img: unknown, size: ImageSize) {
       ? {
           src,
           ref,
-          // Inducks n'a pas besoin du référent ; Duck Database voit d'où viennent les visites.
+          // Inducks et notre copie n'ont pas besoin du référent ; Duck Database voit d'où
+          // viennent les visites.
           referrerPolicy: src.includes("duckdatabase.org") ? ("strict-origin-when-cross-origin" as const) : ("no-referrer" as const),
           onLoad: () => settle(src, true),
           onError: () => settle(src, false),

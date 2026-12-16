@@ -12,10 +12,15 @@
 // (duckdatabase.org), un autre site de fans qui garde sa propre copie des images d'Inducks.
 // Son relais ne sert que l'image d'origine (pas les adresses « thumbnails »), en largeur 320
 // ou 640, ou en taille réelle sans largeur.
+//
+// Enfin, notre propre copie (mirror/ : une VM qui recopie les vignettes d'Inducks en WebP de
+// 240 px) ne dépend de personne. Une fois remplie, elle sert en premier pour les vignettes ;
+// sinon elle n'est qu'un dernier recours. Éteinte ou injoignable, elle ne ralentit rien.
 
 const OUTDUCKS = "https://outducks.org";
 const INDUCKS_HR = "https://inducks.org/hr.php";
 const DUCKDB_IMAGE = "https://duckdatabase.org/api/catalog-image";
+export const MIRROR = "https://ibb.141-253-117-231.sslip.io";
 
 export type ImageSize = "thumb" | "medium" | "full";
 
@@ -36,6 +41,15 @@ function originalUrl(img: string): string {
   return `${OUTDUCKS}/${site}/${path}`;
 }
 
+/** La même image dans notre copie : /i/<site>/<chemin>.webp (cf. mirror/mirror.py). */
+export function mirrorUrl(img: unknown): string | null {
+  if (typeof img !== "string" || !img) return null;
+  const { site, path } = sourceUrl(img);
+  const parts = [site, ...path.split("/")];
+  if (parts.some((p) => !p || p === "." || p === "..")) return null;
+  return `${MIRROR}/i/${parts.map(encodeURIComponent).join("/")}.webp`;
+}
+
 /** La même image chez Duck Database. */
 export function duckDatabaseUrl(img: unknown, size: ImageSize): string | null {
   if (typeof img !== "string" || !img) return null;
@@ -47,6 +61,7 @@ export function duckDatabaseUrl(img: unknown, size: ImageSize): string | null {
 // quelques échecs d'affilée, Duck Database passe donc en premier pendant quelques minutes ;
 // une image servie par Inducks remet tout en ordre. L'état survit au rechargement de l'onglet.
 const DOWN_AFTER = 3;
+const MIRROR_RECHECK_AFTER = 8;
 const DOWN_FOR_MS = 5 * 60_000;
 const DOWN_KEY = "ibb.inducksDownUntil";
 let inducksFailures = 0;
@@ -84,9 +99,59 @@ export function subscribeInducksDown(listener: () => void) {
 export const inducksDownVersion = () => downVersion;
 
 export const isInducksUrl = (src: string | null | undefined) => !!src && src.startsWith(INDUCKS_HR);
+const isMirrorUrl = (src: string | null | undefined) => !!src && src.startsWith(`${MIRROR}/`);
 
-/** Signale qu'une image a fini de charger (ou a échoué), pour suivre l'état d'Inducks. */
+function notifyDown() {
+  downVersion += 1;
+  downListeners.forEach((listener) => listener());
+}
+
+// Notre copie : son état (status.json) est lu au chargement. Tant qu'elle n'a pas répondu,
+// elle passe en dernier ; tant qu'elle n'a pas fini de se remplir (« complete »), elle reste
+// un dernier recours. Après plusieurs échecs d'affilée, on relit simplement son état.
+type MirrorState = "unknown" | "up" | "down";
+let mirrorState: MirrorState = "unknown";
+let mirrorComplete = false;
+let mirrorFailures = 0;
+let probing: Promise<MirrorState> | null = null;
+
+export const mirrorStatus = () => mirrorState;
+
+/** Vérifie que la copie répond et si elle est complète (une fois à la fois ; 4 s au plus). */
+export function probeMirror(fetcher: typeof fetch = (...args) => fetch(...args)): Promise<MirrorState> {
+  if (probing) return probing;
+  probing = (async () => {
+    let next: MirrorState = "down";
+    let complete = false;
+    try {
+      const res = await fetcher(`${MIRROR}/status.json`, { cache: "no-store", signal: AbortSignal.timeout(4000) });
+      // 404 : la copie répond mais n'a encore rien écrit.
+      if (res.ok || res.status === 404) next = "up";
+      if (res.ok) complete = ((await res.json()) as { complete?: unknown })?.complete === true;
+    } catch {
+      /* injoignable, ou réponse illisible : la copie reste de côté */
+    }
+    const was = mirrorState;
+    mirrorState = next;
+    mirrorComplete = next === "up" && complete;
+    // Les images qui attendaient la copie passent tout de suite à la source suivante.
+    if (next === "down" && was !== "down") notifyDown();
+    probing = null;
+    return next;
+  })();
+  return probing;
+}
+
+/** Signale qu'une image a fini de charger (ou a échoué), pour suivre l'état des sources. */
 export function reportImage(src: string, ok: boolean, now = Date.now()) {
+  if (isMirrorUrl(src)) {
+    mirrorFailures = ok ? 0 : mirrorFailures + 1;
+    if (mirrorFailures >= MIRROR_RECHECK_AFTER) {
+      mirrorFailures = 0;
+      void probeMirror();
+    }
+    return;
+  }
   if (!isInducksUrl(src)) return;
   if (ok) {
     inducksFailures = 0;
@@ -97,18 +162,34 @@ export function reportImage(src: string, ok: boolean, now = Date.now()) {
   if (inducksFailures < DOWN_AFTER) return;
   const wasDown = now < inducksDownUntil;
   setDownUntil(now + DOWN_FOR_MS);
-  if (!wasDown) {
-    downVersion += 1;
-    downListeners.forEach((listener) => listener());
-  }
+  if (!wasDown) notifyDown();
 }
 
-/** Adresses à essayer dans l'ordre : Inducks, puis Duck Database (l'inverse si Inducks est en panne). */
+type Source = "mirror" | "inducks" | "duckdb";
+
+/** Vrai si l'adresse vient d'une source jugée en panne (une image qui l'attend peut passer). */
+export function isSourceDown(src: string | null | undefined, now = Date.now()): boolean {
+  if (isInducksUrl(src)) return now < inducksDownUntil;
+  if (isMirrorUrl(src)) return mirrorState === "down";
+  return false;
+}
+
+/**
+ * Adresses à essayer dans l'ordre : Inducks, Duck Database, puis notre copie (plus petite) ;
+ * pour les vignettes, notre copie d'abord une fois complète. Une source en panne (ou pas
+ * encore vérifiée, pour la copie) passe à la fin.
+ */
 export function imageSources(img: unknown, size: ImageSize, now = Date.now()): string[] {
   const inducks = size === "thumb" ? thumbUrl(img) : size === "medium" ? mediumUrl(img) : fullUrl(img);
-  const backup = duckDatabaseUrl(img, size);
-  if (!inducks || !backup) return [];
-  return now < inducksDownUntil ? [backup, inducks] : [inducks, backup];
+  const duckdb = duckDatabaseUrl(img, size);
+  if (!inducks || !duckdb) return [];
+  const urls: Record<Source, string | null> = { inducks, duckdb, mirror: mirrorUrl(img) };
+  const order: Source[] =
+    size === "thumb" && mirrorComplete ? ["mirror", "inducks", "duckdb"] : ["inducks", "duckdb", "mirror"];
+  const healthy = (s: Source) => (s === "inducks" ? now >= inducksDownUntil : s === "mirror" ? mirrorState === "up" : true);
+  return [...order.filter(healthy), ...order.filter((s) => !healthy(s))]
+    .map((s) => urls[s])
+    .filter((u): u is string => !!u);
 }
 
 /** Vignette légère (listes, grilles). */
