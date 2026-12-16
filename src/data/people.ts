@@ -1,4 +1,5 @@
 import { one, rows } from "../db/client";
+import { groupKindCounts, kindSql, type KindCounts, type KindFilter } from "../lib/kinds";
 import { characterNames, personNames } from "./names";
 
 export interface PersonRow {
@@ -82,23 +83,30 @@ export interface ListPage {
   total: number;
 }
 
-/** Histoires d'un auteur, par date, éventuellement filtrées par rôle. */
-export async function personStories(
-  code: string,
-  opts: { role?: string; order?: "asc" | "desc"; offset?: number; limit?: number; only?: "stories" | "all" },
-): Promise<ListPage> {
+/** Conditions communes aux histoires d'un auteur : son code et le rôle choisi. */
+function personWhere(code: string, role: string | undefined): { where: string[]; params: (string | number)[] } {
   const where = ["code = ?"];
-  if (opts.only !== "all") where.push("kind IN ('n', 'k')");
   const params: (string | number)[] = [code];
-  if (opts.role === "write") where.push("(roles LIKE '%p%' OR roles LIKE '%w%')");
-  else if (opts.role === "draw") where.push("(roles LIKE '%a%' OR roles LIKE '%i%')");
-  else if (opts.role && /^[pwair]$/.test(opts.role)) {
+  if (role === "write") where.push("(roles LIKE '%p%' OR roles LIKE '%w%')");
+  else if (role === "draw") where.push("(roles LIKE '%a%' OR roles LIKE '%i%')");
+  else if (role && /^[pwair]$/.test(role)) {
     where.push("roles LIKE ?");
-    params.push(`%${opts.role}%`);
+    params.push(`%${role}%`);
   }
   // « Tous rôles » : ce qu'il a écrit ou dessiné, pas les histoires qui le citent seulement
   // (rôle « r ») ; c'est aussi ce que comptent la fiche et le graphique par année.
   else where.push("roles GLOB '*[pwai]*'");
+  return { where, params };
+}
+
+/** Histoires d'un auteur, par date, éventuellement filtrées par rôle et par type. */
+export async function personStories(
+  code: string,
+  opts: { role?: string; order?: "asc" | "desc"; offset?: number; limit?: number; kind?: KindFilter },
+): Promise<ListPage> {
+  const { where, params } = personWhere(code, opts.role);
+  const kind = kindSql(opts.kind);
+  if (kind) where.push(kind);
   const order = opts.order === "desc" ? "DESC" : "ASC";
   const [list, total] = await Promise.all([
     rows<{ sid: number }>(
@@ -109,6 +117,17 @@ export async function personStories(
     one<{ n: number }>(`SELECT COUNT(*) AS n FROM person_story WHERE ${where.join(" AND ")}`, params),
   ]);
   return { sids: list.map((r) => r.sid), total: total?.n ?? 0 };
+}
+
+/** Nombre d'histoires, de couvertures, d'illustrations… d'un auteur, pour le rôle choisi. */
+export async function personKindCounts(code: string, role?: string): Promise<KindCounts> {
+  const { where, params } = personWhere(code, role);
+  return groupKindCounts(
+    await rows<{ kind: string | null; n: number }>(
+      `SELECT kind, COUNT(*) AS n FROM person_story WHERE ${where.join(" AND ")} GROUP BY kind`,
+      params,
+    ),
+  );
 }
 
 /** Numéros indexés, traduits, lettrés ou colorisés par une personne. */

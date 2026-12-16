@@ -3,6 +3,7 @@ import { ftsTrigram, ftsWords, highlight, norm, packCode } from "../text";
 import { decodeSegment, routes, splitIssue } from "../routes";
 import { parseCollection } from "../collection";
 import { extractSql, isReadOnly } from "../ai";
+import { bestKind, groupKindCounts, isKindFilter, kindSql } from "../kinds";
 import { duckDatabaseUrl, imageSources, inducksDownVersion, isInducksUrl, reportImage, subscribeInducksDown, thumbUrl } from "../images";
 
 describe("text", () => {
@@ -139,3 +140,32 @@ describe("images : passage en panne", () => {
   });
 });
 const DAY = 86_400_000;
+
+describe("types de contenu", () => {
+  it("traduit chaque type en condition SQL sur les codes Inducks", () => {
+    expect(kindSql(undefined)).toBe("kind IN ('n', 'k')");
+    expect(kindSql("stories")).toBe("kind IN ('n', 'k')");
+    expect(kindSql("covers")).toBe("kind IN ('c')");
+    expect(kindSql("paintings")).toBe("kind IN ('P', 'L')");
+    expect(kindSql("all")).toBe("");
+  });
+  it("regroupe les nombres par type et choisit le plus fourni", () => {
+    const counts = groupKindCounts([
+      { kind: "c", n: 1213 },
+      { kind: "n", n: 881 },
+      { kind: "k", n: 13 },
+      { kind: "P", n: 183 },
+      { kind: "L", n: 120 },
+      { kind: "x", n: 2 },
+      { kind: null, n: 1 },
+    ]);
+    expect(counts.covers).toBe(1213);
+    expect(counts.stories).toBe(894);
+    expect(counts.paintings).toBe(303);
+    expect(counts.all).toBe(1213 + 881 + 13 + 183 + 120 + 2 + 1);
+    expect(bestKind(counts)).toBe("covers");
+    expect(bestKind(groupKindCounts([]))).toBe("all");
+    expect(isKindFilter("covers")).toBe(true);
+    expect(isKindFilter("everything")).toBe(false);
+  });
+});

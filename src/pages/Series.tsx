@@ -5,17 +5,17 @@ import { useTranslation } from "react-i18next";
 import { ExternalLink } from "lucide-react";
 import { Facts, Page, PageHead, Section } from "../components/page";
 import { InducksText } from "../components/InducksText";
-import { StoryList } from "../components/stories";
 import { Cover } from "../components/ui/Media";
 import { Disclosure, Input, Pager, Segmented } from "../components/ui/Controls";
 import { ErrorState, NotFound, Skeleton } from "../components/ui/States";
-import { seriesDetail, seriesList, seriesStories } from "../data/series";
+import { seriesDetail, seriesList, seriesKindCounts, seriesStories } from "../data/series";
 import { publisherDetail } from "../data/publications";
 import { decodeSegment, inducksUrl, routes } from "../lib/routes";
 import { formatNumber, yearSpan } from "../lib/format";
 import { countryName, languageName } from "../lib/inducks";
 import { recordVisit } from "../lib/ui";
-import { OnlyToggle, useOnlyFallback } from "./Creators";
+import { KindResults, KindSelect, kindTitle, useKindFallback } from "../components/kinds";
+import type { KindFilter } from "../lib/kinds";
 import { CountryTag } from "../components/ui/Badges";
 
 export function SeriesList() {
@@ -65,17 +65,22 @@ export function Series() {
   const { t, i18n } = useTranslation();
   const code = decodeSegment(useParams().code ?? "");
   const [order, setOrder] = useState<"asc" | "desc">("asc");
-  const [only, setOnly] = useState<"stories" | "all">("stories");
+  const [kind, setKind] = useState<KindFilter>("stories");
   const [offset, setOffset] = useState(0);
-  useEffect(() => setOffset(0), [order, code, only]);
+  useEffect(() => setOffset(0), [order, code, kind]);
   const q = useQuery({ queryKey: ["series-detail", code, i18n.resolvedLanguage], queryFn: () => seriesDetail(code), staleTime: Infinity });
   const page = useQuery({
-    queryKey: ["series-stories", code, order, offset, only],
-    queryFn: () => seriesStories(code, { order, offset, limit: PAGE, only }),
+    queryKey: ["series-stories", code, order, offset, kind],
+    queryFn: () => seriesStories(code, { order, offset, limit: PAGE, kind }),
     placeholderData: keepPreviousData,
     staleTime: Infinity,
   });
-  useOnlyFallback(only, setOnly, page.isPlaceholderData ? undefined : page.data?.total, code);
+  const counts = useQuery({
+    queryKey: ["series-kinds", code],
+    queryFn: () => seriesKindCounts(code),
+    staleTime: Infinity,
+  });
+  useKindFallback(kind, setKind, counts.data, code);
   const s = q.data;
   useEffect(() => {
     if (s) recordVisit({ kind: "series", code: s.code, label: s.name, href: routes.subseries(s.code) });
@@ -117,10 +122,10 @@ export function Series() {
       )}
       <Section
         id="stories"
-        title={t("series.storiesTitle", { count: page.data?.total ?? 0, n: formatNumber(page.data?.total ?? 0) })}
+        title={kindTitle(t, kind, page.data?.total ?? 0, "series.storiesTitle")}
         aside={
           <div className="section__tools">
-            <OnlyToggle value={only} onChange={setOnly} />
+            <KindSelect value={kind} onChange={setKind} counts={counts.data} />
             <Segmented
               label={t("search.sort")}
               value={order}
@@ -134,7 +139,7 @@ export function Series() {
         }
       >
         <div className={page.isPlaceholderData ? "is-stale" : undefined}>
-          <StoryList sids={page.data?.sids ?? []} />
+          <KindResults kind={kind} sids={page.data?.sids} />
         </div>
         <Pager offset={offset} limit={PAGE} total={page.data?.total ?? 0} onChange={(o) => { setOffset(o); document.getElementById("stories")?.scrollIntoView({ behavior: "smooth" }); }} />
       </Section>

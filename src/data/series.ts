@@ -1,4 +1,5 @@
 import { one, rows } from "../db/client";
+import { groupKindCounts, kindSql, type KindCounts, type KindFilter } from "../lib/kinds";
 import { dataLanguages } from "../lib/inducks";
 import { ftsTrigram } from "../lib/text";
 import type { ListPage } from "./people";
@@ -51,10 +52,11 @@ export async function seriesDetail(code: string) {
 
 export async function seriesStories(
   code: string,
-  opts: { order?: "asc" | "desc"; offset?: number; limit?: number; only?: "stories" | "all" },
+  opts: { order?: "asc" | "desc"; offset?: number; limit?: number; kind?: KindFilter },
 ): Promise<ListPage> {
   const order = opts.order === "desc" ? "DESC" : "ASC";
-  const kind = opts.only === "all" ? "" : " AND kind IN ('n', 'k')";
+  const sql = kindSql(opts.kind);
+  const kind = sql ? ` AND ${sql}` : "";
   const [list, total] = await Promise.all([
     rows<{ sid: number }>(
       `SELECT sid FROM subseries_story WHERE code = ?${kind}
@@ -64,4 +66,14 @@ export async function seriesStories(
     one<{ n: number }>(`SELECT COUNT(*) AS n FROM subseries_story WHERE code = ?${kind}`, [code]),
   ]);
   return { sids: list.map((r) => r.sid), total: total?.n ?? 0 };
+}
+
+/** Nombre d'histoires, de couvertures, d'illustrations… d'une série. */
+export async function seriesKindCounts(code: string): Promise<KindCounts> {
+  return groupKindCounts(
+    await rows<{ kind: string | null; n: number }>(
+      "SELECT kind, COUNT(*) AS n FROM subseries_story WHERE code = ? GROUP BY kind",
+      [code],
+    ),
+  );
 }

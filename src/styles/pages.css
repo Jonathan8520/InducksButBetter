@@ -1090,6 +1090,11 @@
   grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
   gap: 16px 12px;
 }
+/* Couvertures, illustrations d'un auteur : de grandes images, c'est ce qu'on vient voir. */
+.issue-grid--gallery {
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 24px 18px;
+}
 .issue-lines {
   margin: 0;
   padding: 0;
@@ -1654,6 +1659,10 @@
   .issue-grid {
     grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
     gap: 18px 12px;
+  }
+  .issue-grid--gallery {
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    gap: 20px 14px;
   }
 }
 

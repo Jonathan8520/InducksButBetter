@@ -168,3 +168,40 @@ export function StoryShelf({ sids }: { sids: number[] }) {
     </div>
   );
 }
+
+/** Galerie de grandes vignettes : couvertures, illustrations, peintures d'un auteur… */
+export function StoryGallery({ sids, empty }: { sids: number[]; empty?: React.ReactNode }) {
+  const { t } = useTranslation();
+  const owned = useOwnedStories();
+  const cards = useQuery({
+    queryKey: ["cards", sids],
+    queryFn: () => storyCards(sids),
+    staleTime: Infinity,
+    enabled: sids.length > 0,
+  });
+  if (!sids.length) return <>{empty ?? null}</>;
+  if (cards.isError) return <ErrorState error={cards.error} retry={() => cards.refetch()} />;
+  if (!cards.data) {
+    return (
+      <div className="issue-grid issue-grid--gallery" aria-hidden>
+        {Array.from({ length: Math.min(sids.length, 12) }, (_, i) => (
+          <div className="issue-tile" key={i}>
+            <Skeleton h={210} w="100%" r={3} />
+            <Skeleton w="70%" h={12} />
+          </div>
+        ))}
+      </div>
+    );
+  }
+  return (
+    <div className="issue-grid issue-grid--gallery">
+      {cards.data.map((s) => (
+        <Link key={s.sid} to={routes.story(s.storycode)} className={owned.has(s.sid) ? "issue-tile is-owned" : "issue-tile"}>
+          <Cover img={s.img} alt="" quality="medium" seed={s.storycode} />
+          <span className="issue-tile__title">{s.title || kindLabel(s.kind) || t("story.untitled")}</span>
+          <span className="issue-tile__date">{[year(s.date), s.storycode].filter(Boolean).join(" · ")}</span>
+        </Link>
+      ))}
+    </div>
+  );
+}

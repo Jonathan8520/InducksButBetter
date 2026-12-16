@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -6,18 +6,19 @@ import { ExternalLink } from "lucide-react";
 import { Facts, Page, PageHead, Section } from "../components/page";
 import { YearChart } from "../components/YearChart";
 import { InducksText } from "../components/InducksText";
-import { StoryList } from "../components/stories";
+import { KindResults, KindSelect, kindTitle, useKindFallback } from "../components/kinds";
 import { Avatar, Cover } from "../components/ui/Media";
 import { CountryTag } from "../components/ui/Badges";
 import { Button } from "../components/ui/Button";
 import { Input, Pager, Segmented, Select, Tabs } from "../components/ui/Controls";
 import { ErrorState, NotFound, Skeleton, Spinner } from "../components/ui/States";
-import { nationalities, personDetail, personIssues, personStories, topPeople } from "../data/people";
+import { nationalities, personDetail, personIssues, personKindCounts, personStories, topPeople } from "../data/people";
 import { suggestPeople } from "../data/omni";
 import { decodeSegment, inducksUrl, routes } from "../lib/routes";
 import { formatDate, formatNumber, yearSpan } from "../lib/format";
 import { countryName, roleLabel } from "../lib/inducks";
 import { recordVisit } from "../lib/ui";
+import type { KindFilter } from "../lib/kinds";
 
 export function Creators() {
   const { t } = useTranslation();
@@ -110,62 +111,34 @@ export function Creators() {
 
 const PAGE = 30;
 
-/** Histoires seulement, ou aussi couvertures, illustrations et articles. */
-export function OnlyToggle({ value, onChange }: { value: "stories" | "all"; onChange: (v: "stories" | "all") => void }) {
-  const { t } = useTranslation();
-  return (
-    <Segmented
-      label={t("common.contentKind")}
-      value={value}
-      onChange={onChange}
-      items={[
-        { value: "stories", label: t("common.onlyStories") },
-        { value: "all", label: t("common.everything") },
-      ]}
-    />
-  );
-}
-
-/**
- * « Histoires seulement » est le réglage par défaut ; pour un dessinateur de couvertures
- * ou une série d'articles, il donnerait une liste vide. On bascule alors une fois sur « Tout ».
- */
-export function useOnlyFallback(
-  only: "stories" | "all",
-  setOnly: (v: "stories" | "all") => void,
-  total: number | undefined,
-  key: string,
-) {
-  const done = useRef<string | null>(null);
-  useEffect(() => {
-    if (only === "stories" && total === 0 && done.current !== key) {
-      done.current = key;
-      setOnly("all");
-    }
-  }, [only, total, key, setOnly]);
-}
-
 function CreatorStories({ code, total }: { code: string; total: number }) {
   const { t } = useTranslation();
   const [role, setRole] = useState("");
   const [order, setOrder] = useState<"asc" | "desc">("asc");
-  const [only, setOnly] = useState<"stories" | "all">("stories");
+  const [kind, setKind] = useState<KindFilter>("stories");
   const [offset, setOffset] = useState(0);
-  useEffect(() => setOffset(0), [role, order, code, only]);
+  useEffect(() => setOffset(0), [role, order, code, kind]);
   const page = useQuery({
-    queryKey: ["person-stories", code, role, order, offset, only],
-    queryFn: () => personStories(code, { role, order, offset, limit: PAGE, only }),
+    queryKey: ["person-stories", code, role, order, offset, kind],
+    queryFn: () => personStories(code, { role, order, offset, limit: PAGE, kind }),
     placeholderData: keepPreviousData,
     staleTime: Infinity,
   });
-  useOnlyFallback(only, setOnly, role || page.isPlaceholderData ? undefined : page.data?.total, code);
+  const counts = useQuery({
+    queryKey: ["person-kinds", code, role],
+    queryFn: () => personKindCounts(code, role),
+    placeholderData: keepPreviousData,
+    staleTime: Infinity,
+  });
+  useKindFallback(kind, setKind, role || counts.isPlaceholderData ? undefined : counts.data, code);
+  const shown = page.data?.total ?? (kind === "stories" ? total : 0);
   return (
     <Section
       id="stories"
-      title={t("creator.stories", { count: page.data?.total ?? total, n: formatNumber(page.data?.total ?? total) })}
+      title={kindTitle(t, kind, shown, "creator.stories")}
       aside={
         <div className="section__tools">
-          <OnlyToggle value={only} onChange={setOnly} />
+          <KindSelect value={kind} onChange={setKind} counts={counts.data} />
           <Select aria-label={t("search.role")} value={role} onChange={(e) => setRole(e.target.value)}>
             <option value="">{t("creator.allRoles")}</option>
             <option value="write">{t("search.roleWrite")}</option>
@@ -190,7 +163,7 @@ function CreatorStories({ code, total }: { code: string; total: number }) {
     >
       {page.isError && <ErrorState error={page.error} retry={() => page.refetch()} />}
       <div className={page.isPlaceholderData ? "is-stale" : undefined}>
-        <StoryList sids={page.data?.sids ?? []} />
+        <KindResults kind={kind} sids={page.data?.sids} />
       </div>
       <Pager offset={offset} limit={PAGE} total={page.data?.total ?? 0} onChange={(o) => { setOffset(o); document.getElementById("stories")?.scrollIntoView({ behavior: "smooth" }); }} />
     </Section>

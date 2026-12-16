@@ -6,12 +6,11 @@ import { ExternalLink, Search } from "lucide-react";
 import { Facts, Page, PageHead, Section } from "../components/page";
 import { InducksText } from "../components/InducksText";
 import { YearChart } from "../components/YearChart";
-import { StoryList } from "../components/stories";
 import { Avatar } from "../components/ui/Media";
 import { Button, ButtonLink } from "../components/ui/Button";
 import { Disclosure, Input, Pager, Segmented } from "../components/ui/Controls";
 import { ErrorState, NotFound, Skeleton, Spinner } from "../components/ui/States";
-import { characterDetail, characterStories, topCharacters, universeDetail, universes } from "../data/characters";
+import { characterDetail, characterKindCounts, characterStories, topCharacters, universeDetail, universes } from "../data/characters";
 import { suggestCharacters } from "../data/omni";
 import { storyCards } from "../data/stories";
 import { decodeSegment, inducksUrl, routes } from "../lib/routes";
@@ -19,7 +18,8 @@ import { formatDate, formatNumber, yearSpan } from "../lib/format";
 import { languageName } from "../lib/inducks";
 import { norm } from "../lib/text";
 import { recordVisit } from "../lib/ui";
-import { OnlyToggle, useOnlyFallback } from "./Creators";
+import { KindResults, KindSelect, kindTitle, useKindFallback } from "../components/kinds";
+import type { KindFilter } from "../lib/kinds";
 
 export function Characters() {
   const { t } = useTranslation();
@@ -86,17 +86,22 @@ export function Character() {
   const { t, i18n } = useTranslation();
   const code = decodeSegment(useParams().code ?? "");
   const [order, setOrder] = useState<"asc" | "desc">("asc");
-  const [only, setOnly] = useState<"stories" | "all">("stories");
+  const [kind, setKind] = useState<KindFilter>("stories");
   const [offset, setOffset] = useState(0);
-  useEffect(() => setOffset(0), [order, code, only]);
+  useEffect(() => setOffset(0), [order, code, kind]);
   const q = useQuery({ queryKey: ["character", code, i18n.resolvedLanguage], queryFn: () => characterDetail(code), staleTime: Infinity });
   const page = useQuery({
-    queryKey: ["char-stories", code, order, offset, only],
-    queryFn: () => characterStories(code, { order, offset, limit: PAGE, only }),
+    queryKey: ["char-stories", code, order, offset, kind],
+    queryFn: () => characterStories(code, { order, offset, limit: PAGE, kind }),
     placeholderData: keepPreviousData,
     staleTime: Infinity,
   });
-  useOnlyFallback(only, setOnly, page.isPlaceholderData ? undefined : page.data?.total, code);
+  const counts = useQuery({
+    queryKey: ["char-kinds", code],
+    queryFn: () => characterKindCounts(code),
+    staleTime: Infinity,
+  });
+  useKindFallback(kind, setKind, counts.data, code);
   const first = useQuery({
     queryKey: ["cards", [q.data?.first_sid]],
     queryFn: () => storyCards([q.data!.first_sid!]),
@@ -236,10 +241,10 @@ export function Character() {
 
       <Section
         id="stories"
-        title={t("character.storiesTitle", { count: page.data?.total ?? 0, n: formatNumber(page.data?.total ?? 0) })}
+        title={kindTitle(t, kind, page.data?.total ?? 0, "character.storiesTitle")}
         aside={
           <div className="section__tools">
-            <OnlyToggle value={only} onChange={setOnly} />
+            <KindSelect value={kind} onChange={setKind} counts={counts.data} />
             <Segmented
               label={t("search.sort")}
               value={order}
@@ -254,7 +259,7 @@ export function Character() {
       >
         {page.isError && <ErrorState error={page.error} retry={() => page.refetch()} />}
         <div className={page.isPlaceholderData ? "is-stale" : undefined}>
-          <StoryList sids={page.data?.sids ?? []} />
+          <KindResults kind={kind} sids={page.data?.sids} />
         </div>
         <Pager offset={offset} limit={PAGE} total={page.data?.total ?? 0} onChange={(o) => { setOffset(o); document.getElementById("stories")?.scrollIntoView({ behavior: "smooth" }); }} />
       </Section>
