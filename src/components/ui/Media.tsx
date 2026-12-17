@@ -124,7 +124,13 @@ export function Cover({ img, alt, quality = "thumb", className, ratio = 0.74, ea
   );
 }
 
-export function Avatar({ name, code, size = 40 }: { name: string; code: string; size?: number }) {
+/**
+ * Pastille ronde : initiales sur une teinte tirée du code, ou photo par-dessus quand il y en a
+ * une. Pendant le chargement on voit les initiales ; une photo en échec disparaît.
+ */
+export function Avatar({ name, code, size = 40, photo }: { name: string; code: string; size?: number; photo?: string | null }) {
+  const [failed, setFailed] = useState<string | null>(null);
+  const showPhoto = !!photo && failed !== photo;
   return (
     <span
       className="avatar"
@@ -132,6 +138,16 @@ export function Avatar({ name, code, size = 40 }: { name: string; code: string; 
       aria-hidden
     >
       {initials(name)}
+      {showPhoto && (
+        <img
+          className="avatar__photo"
+          src={photo}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          onError={() => setFailed(photo)}
+        />
+      )}
     </span>
   );
 }

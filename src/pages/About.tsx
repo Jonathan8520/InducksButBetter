@@ -38,6 +38,7 @@ export default function About() {
             </a>
             {t("about.data4")}
           </p>
+          <p>{t("about.photos")}</p>
           <p>
             {t("about.links")} <code>inducks.org/story.php?c=W+OS++386-02</code> →{" "}
             <code>{window.location.host}/story.php?c=W+OS++386-02</code>

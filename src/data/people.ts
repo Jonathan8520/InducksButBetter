@@ -173,3 +173,17 @@ export function nationalities(): Promise<{ code: string; n: number }[]> {
      WHERE nationality IS NOT NULL AND stories > 0 AND code NOT IN ('?', '-') GROUP BY nationality ORDER BY n DESC`,
   );
 }
+
+/**
+ * Photos d'auteurs (code → chemin du fichier sur Wikimedia Commons). Quelques centaines de
+ * lignes : la table entière tient dans une tranche, lue une fois par visite. Sans la table
+ * (base ancienne), aucune photo : les initiales restent.
+ */
+export async function personPhotos(): Promise<Map<string, string>> {
+  try {
+    const list = await rows<{ code: string; path: string }>("SELECT code, path FROM person_photo");
+    return new Map(list.map((r) => [r.code, r.path]));
+  } catch {
+    return new Map();
+  }
+}

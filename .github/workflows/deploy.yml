@@ -150,6 +150,12 @@ jobs:
           fi
           python scripts/check_db.py data/inducks.sqlite
 
+      # Photos d'auteurs (Wikidata → Wikimedia Commons). Si Wikidata ne répond pas, la copie
+      # gardée dans le dépôt sert ; une erreur ici ne bloque pas la publication.
+      - name: Photos des auteurs
+        continue-on-error: true
+        run: python scripts/person_photos.py data/inducks.sqlite --refresh
+
       - name: Découper la base dans le site
         run: |
           python scripts/split_db.py data/inducks.sqlite dist/db --chunk-kib "$CHUNK_KIB"

@@ -4,6 +4,7 @@ import { decodeSegment, routes, splitIssue } from "../routes";
 import { parseCollection } from "../collection";
 import { extractSql, isReadOnly } from "../ai";
 import { bestKind, groupKindCounts, isKindFilter, kindSql } from "../kinds";
+import { htmlToText, photoCredit, photoPage, photoUrl } from "../photos";
 import {
   duckDatabaseUrl,
   imageSources,
@@ -225,5 +226,61 @@ describe("images : notre copie", () => {
     expect(calls).toBe(1);
     expect(isSourceDown(mirrorUrl(img))).toBe(true);
     expect(imageSources(img, "thumb", now)[0]).toBe(thumbUrl(img));
+  });
+});
+
+describe("photos d'auteurs", () => {
+  it("construit les adresses Commons, en largeur standard, sans chemin piégé", () => {
+    expect(photoUrl("e/e8/Carl_barks.jpg", 120)).toBe(
+      "https://upload.wikimedia.org/wikipedia/commons/thumb/e/e8/Carl_barks.jpg/120px-Carl_barks.jpg",
+    );
+    expect(photoUrl("8/8f/Andrea_Freccero,_2013.jpg", 250)).toBe(
+      "https://upload.wikimedia.org/wikipedia/commons/thumb/8/8f/Andrea_Freccero%2C_2013.jpg/250px-Andrea_Freccero%2C_2013.jpg",
+    );
+    expect(photoPage("e/e8/Carl_barks.jpg")).toBe("https://commons.wikimedia.org/wiki/File:Carl_barks.jpg");
+    expect(photoUrl("e/f9/x.jpg", 120)).toBeNull(); // le dossier doit prolonger la première lettre
+    expect(photoUrl("../e8/x.jpg", 120)).toBeNull();
+    expect(photoUrl(null, 120)).toBeNull();
+  });
+
+  it("réduit le crédit de Commons à un texte court", () => {
+    expect(htmlToText('<a href="//commons.wikimedia.org/wiki/User:X">Claude Truong-Ngoc</a> &amp; co')).toBe(
+      "Claude Truong-Ngoc & co",
+    );
+    expect(htmlToText("<span>  </span>")).toBeNull();
+    expect(htmlToText("x".repeat(100), 10)).toBe("xxxxxxxxx…");
+  });
+
+  it("lit auteur et licence dans la réponse de l'API", async () => {
+    let asked = "";
+    const fetcher = (async (url: string) => {
+      asked = url;
+      return new Response(
+        JSON.stringify({
+          query: {
+            pages: [
+              {
+                imageinfo: [
+                  {
+                    extmetadata: {
+                      Artist: { value: '<a href="x">Jean Dupont</a>' },
+                      LicenseShortName: { value: "CC BY-SA 4.0" },
+                      LicenseUrl: { value: "https://creativecommons.org/licenses/by-sa/4.0" },
+                    },
+                  },
+                ],
+              },
+            ],
+          },
+        }),
+      );
+    }) as unknown as typeof fetch;
+    expect(await photoCredit("e/e8/Carl_barks.jpg", fetcher)).toEqual({
+      artist: "Jean Dupont",
+      license: "CC BY-SA 4.0",
+      licenseUrl: "https://creativecommons.org/licenses/by-sa/4.0",
+    });
+    expect(asked).toContain("titles=File%3ACarl_barks.jpg");
+    expect(asked).toContain("origin=*");
   });
 });

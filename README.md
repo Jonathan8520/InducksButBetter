@@ -79,6 +79,10 @@ navigateur : React ─► pool de Web Workers SQLite (WASM) ─► VFS HTTP ─�
 - **Images de secours.** Les images viennent d'Inducks (`hr.php`). S'il ne répond plus, le site
   passe à Duck Database, puis à notre propre copie des vignettes (`mirror/`, sur une VM), qui
   sert en premier une fois remplie. Voir [mirror/README.md](mirror/README.md).
+- **Photos d'auteurs.** `scripts/person_photos.py` relève sur Wikidata les auteurs reliés à leur
+  code Inducks qui ont une photo libre sur Wikimedia Commons (une requête par publication ; copie
+  de secours dans `scripts/person_photos.json`). Le site affiche la vignette Commons et, sur la
+  fiche, le crédit de la photo lu sur Commons. Sans photo : les initiales.
 
 ## Développer
 
@@ -120,6 +124,8 @@ l'allocation quotidienne est plafonnée sans facturation possible.
 - Données : le projet [I.N.D.U.C.K.S.](https://inducks.org) et ses bénévoles.
 - Images : servies par Inducks ; quand inducks.org ne répond pas, le site les demande à
   [Duck Database](https://duckdatabase.org), un autre site de fans qui en garde une copie.
+- Photos d'auteurs : [Wikimedia Commons](https://commons.wikimedia.org), trouvées grâce à
+  [Wikidata](https://www.wikidata.org) ; auteur et licence de chaque photo sur la fiche.
 - Projet d'origine : [WizyxGH/InducksButBetter](https://github.com/WizyxGH/InducksButBetter).
 
 Site de fans non officiel, sans lien avec The Walt Disney Company.

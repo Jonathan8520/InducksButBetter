@@ -8,7 +8,8 @@ import { Facts, Page, Section } from "../components/page";
 import { Breadcrumbs } from "../components/page";
 import { InducksText } from "../components/InducksText";
 import { ShareButton } from "../components/ShareButton";
-import { Cover, Avatar, FullImage } from "../components/ui/Media";
+import { Cover, FullImage } from "../components/ui/Media";
+import { CreatorAvatar } from "../components/people";
 import { Code, CountryTag, KindTag } from "../components/ui/Badges";
 import { IconButton } from "../components/ui/Button";
 import { Disclosure, Segmented } from "../components/ui/Controls";
@@ -305,7 +306,7 @@ export default function Story() {
               {s.people.map((p) => (
                 <li key={p.code}>
                   <Link to={routes.creator(p.code)} className="credit">
-                    <Avatar name={p.name} code={p.code} size={36} />
+                    <CreatorAvatar name={p.name} code={p.code} size={36} />
                     <span>
                       <strong>{p.name}</strong>
                       <small>{rolesLabel(p.roles)}</small>

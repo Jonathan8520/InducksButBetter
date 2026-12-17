@@ -7,7 +7,8 @@ import { Facts, Page, PageHead, Section } from "../components/page";
 import { YearChart } from "../components/YearChart";
 import { InducksText } from "../components/InducksText";
 import { KindResults, KindSelect, kindTitle, useKindFallback } from "../components/kinds";
-import { Avatar, Cover } from "../components/ui/Media";
+import { Cover } from "../components/ui/Media";
+import { CreatorAvatar, PhotoCredit, usePersonPhoto } from "../components/people";
 import { CountryTag } from "../components/ui/Badges";
 import { Button } from "../components/ui/Button";
 import { Input, Pager, Segmented, Select, Tabs } from "../components/ui/Controls";
@@ -83,7 +84,7 @@ export function Creators() {
           <li key={p.code}>
             <Link to={routes.creator(p.code)}>
               {!debounced && <span className="people-list__rank num">{i + 1}</span>}
-              <Avatar name={p.name} code={p.code} size={40} />
+              <CreatorAvatar name={p.name} code={p.code} size={40} />
               <span className="people-list__main">
                 <strong>{p.name}</strong>
                 <small>
@@ -204,6 +205,7 @@ export function Creator() {
   const p = q.data;
   const [tab, setTab] = useState("stories");
   useEffect(() => setTab("stories"), [code]);
+  const photo = usePersonPhoto(code);
 
   useEffect(() => {
     if (p) recordVisit({ kind: "creator", code: p.code, label: p.name, href: routes.creator(p.code) });
@@ -225,7 +227,7 @@ export function Creator() {
         crumbs={[{ label: t("nav.creators"), to: routes.creators() }, { label: p.name }]}
         title={
           <span className="person-title">
-            <Avatar name={p.name} code={p.code} size={56} />
+            <CreatorAvatar name={p.name} code={p.code} size={photo ? 88 : 56} />
             <span>{p.name}</span>
           </span>
         }
@@ -247,6 +249,7 @@ export function Creator() {
               [t("creator.aliases"), p.aliases.join(", ")],
               [t("creator.active"), yearSpan(p.first, p.last)],
               [t("creator.code"), <span className="code" key="c">{p.code}</span>],
+              [t("creator.photo"), photo ? <PhotoCredit path={photo} key="ph" /> : null],
             ]}
           />
           {p.comment && <InducksText text={p.comment} className="detail__comment" />}
