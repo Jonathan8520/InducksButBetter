@@ -17,8 +17,8 @@ export interface Plan {
   characters: string[];
   creators: { name: string; role: "any" | "write" | "draw" }[];
   title: string | null;
+  /** Mots d'un résumé probable, en anglais puis en français (les deux langues les mieux fournies). */
   plot: string[];
-  guesses: string[];
   types: string[];
   from: number | null;
   to: number | null;
@@ -31,14 +31,15 @@ export interface Plan {
   number: string | null;
 }
 
-const KIND_CODES: Record<string, string> = {
-  story: "n",
-  strip: "k",
-  cover: "c",
-  illustration: "i",
-  article: "a",
-  game: "g",
-  text: "t",
+/** « Histoires » comprend les strips de journaux ; « strips » ne veut dire qu'eux. */
+const KIND_CODES: Record<string, string[]> = {
+  story: ["n", "k"],
+  strip: ["k"],
+  cover: ["c"],
+  illustration: ["i"],
+  article: ["a"],
+  game: ["g"],
+  text: ["t"],
 };
 const SORTS: Record<string, SortKey> = {
   oldest: "date_asc",
@@ -73,14 +74,15 @@ export function readPlan(raw: Record<string, unknown>): Plan {
   let from = int(raw.from, 1900, 2100);
   let to = int(raw.to, 1900, 2100);
   if (from && to && from > to) [from, to] = [to, from];
+  // « Les plus publiées » est une liste d'histoires triée, pas une statistique.
+  const kind = raw.kind === "issue" || (raw.kind === "stats" && !raw.sort) ? raw.kind : "stories";
   return {
-    kind: raw.kind === "issue" || raw.kind === "stats" ? raw.kind : "stories",
+    kind,
     characters: strings(raw.characters, 5),
     creators,
     title: text(raw.title),
-    plot: strings(raw.plot, 10),
-    guesses: strings(raw.guesses, 3),
-    types: [...new Set(strings(raw.types, 7).map((x) => KIND_CODES[x.toLowerCase()]).filter(Boolean))],
+    plot: [...strings(raw.plot, 10), ...strings(raw.plot_fr, 10)],
+    types: [...new Set(strings(raw.types, 7).flatMap((x) => KIND_CODES[x.toLowerCase()] ?? []))],
     from,
     to,
     in: country(raw.in),
@@ -128,6 +130,37 @@ async function bestMatch(table: "person" | "character", name: string): Promise<N
   return null;
 }
 
+/** Distance d'édition, bornée : au-delà de `max`, la valeur exacte n'a pas d'intérêt. */
+function distance(a: string, b: string, max: number): number {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    row = next;
+  }
+  return row[b.length];
+}
+
+/** Le passage de la question le plus proche d'un nom mal recopié (« Vicar » pour « Vicаr »). */
+export function closestInQuestion(q: string, name: string): string | null {
+  const words = q.split(/[^\p{L}\p{N}'’.-]+/u).filter(Boolean);
+  const size = name.split(/\s+/).length;
+  const want = norm(name);
+  const max = Math.max(1, Math.floor(want.length / 3));
+  let best: string | null = null;
+  let least = max + 1;
+  for (let i = 0; i + size <= words.length; i++) {
+    const text = words.slice(i, i + size).join(" ");
+    const d = distance(norm(text), want, max);
+    if (d < least) {
+      least = d;
+      best = text;
+    }
+  }
+  return best;
+}
+
 /** Nom de famille seul quand le nom complet est inconnu (« Giorgio Cavazano », « Barks »). */
 async function findPerson(name: string): Promise<Named | null> {
   const direct = await bestMatch("person", name);
@@ -144,10 +177,17 @@ export interface Resolved {
   unknown: string[];
 }
 
-export async function resolvePlan(plan: Plan): Promise<Resolved> {
+export async function resolvePlan(plan: Plan, q: string): Promise<Resolved> {
+  // Un nom inconnu est parfois mal recopié par le modèle : on reprend celui de la question.
+  const find = async (name: string, look: (n: string) => Promise<Named | null>) => {
+    const found = await look(name);
+    if (found) return found;
+    const typed = closestInQuestion(q, name);
+    return typed && norm(typed) !== norm(name) ? look(typed) : null;
+  };
   const [chars, people] = await Promise.all([
-    Promise.all(plan.characters.map((n) => bestMatch("character", n))),
-    Promise.all(plan.creators.map((c) => findPerson(c.name))),
+    Promise.all(plan.characters.map((n) => find(n, (x) => bestMatch("character", x)))),
+    Promise.all(plan.creators.map((c) => find(c.name, findPerson))),
   ]);
   const unknown = [
     ...plan.characters.filter((_, i) => !chars[i]),
@@ -159,7 +199,9 @@ export async function resolvePlan(plan: Plan): Promise<Resolved> {
     .filter((p): p is Named & { role: "any" | "write" | "draw" } => !!p);
   const filters: SearchFilters = {
     q: plan.title ?? undefined,
-    kinds: plan.types,
+    // Sans précision, des histoires : les couvertures et illustrations les noieraient. Une
+    // première apparition peut se faire partout.
+    kinds: plan.types.length || plan.title ? plan.types : plan.sort === "date_asc" ? [] : ["n", "k"],
     from: plan.from ? String(plan.from) : undefined,
     to: plan.to ? String(plan.to) : undefined,
     characters: characters.map((c) => c.code),
@@ -197,11 +239,26 @@ const DESCRIBED = 200_000; // ordre de grandeur du nombre d'histoires résumées
 const MAX_PER_WORD = 6000; // au-delà, le mot ne distingue plus rien
 const SHORTLIST = 14;
 
-/** Mots cherchés dans les résumés : un par un, sans doublon, sans mot vide. */
-export function plotWords(plan: Plan): string[] {
-  const skip = new Set(["the", "and", "with", "from", "into", "story", "comic", "duck", "mouse", "uncle"]);
-  const words = plan.plot.flatMap((w) => norm(w).split(/[^\p{L}\p{N}]+/u));
-  return [...new Set(words)].filter((w) => w.length >= 3 && !skip.has(w)).slice(0, 10);
+const EMPTY_WORDS = new Set(
+  (
+    "the and with from into story stories comic duck mouse uncle where when which that this they there their then than have about after before over under " +
+    "histoire histoires avec dans pour mais dont elle elles leur leurs sont etait etre fait faire quand comme plus tout tous toute cette celle celui chez sans vers " +
+    "storia storie dove quando della dello delle degli nella nelle sono viene come perche " +
+    "geschichte geschichten eine einen einer nicht sich wird werden oder aber nach ueber uber durch " +
+    "historia donde cuando para pero como esta este una unos unas " +
+    "verhaal verhalen waar waarin wordt naar over door zijn haar het een"
+  ).split(" "),
+);
+
+const tidy = (list: string[]) => [...new Set(list.flatMap((w) => norm(w).split(/[^\p{L}\p{N}]+/u)))].filter((w) => w.length >= 3 && !EMPTY_WORDS.has(w));
+
+/**
+ * Mots cherchés dans les résumés : ceux de l'assistant, et ceux du lecteur lui-même, puisque
+ * les résumés existent aussi dans sa langue. Les noms des personnages reconnus n'aident pas.
+ */
+export function plotWords(plan: Plan, q: string, names: string[] = []): string[] {
+  const cast = new Set(tidy([...names, ...plan.characters]));
+  return [...new Set([...tidy(plan.plot), ...tidy([q]).filter((w) => w.length >= 4)])].filter((w) => !cast.has(w)).slice(0, 22);
 }
 
 /** Radical simple : « eggs » trouve « egg », « mining » trouve « mine ». */
@@ -213,8 +270,31 @@ export interface Remembered {
   best: number;
 }
 
+/** Personnages nommés dans la question sans que l'assistant les ait relevés (« retrouver Goldie »). */
+async function extraCast(q: string, known: Named[]): Promise<Named[]> {
+  const words = [...new Set(q.split(/[^\p{L}'’-]+/u).filter((w) => /^\p{Lu}\p{L}{3,}/u.test(w)))].slice(0, 6);
+  const found = await Promise.all(words.map((w) => bestMatch("character", w)));
+  return found.filter(
+    (c, i): c is Named =>
+      !!c && c.stories >= 15 && norm(c.name).split(/\s+/).includes(norm(words[i])) && !known.some((k) => k.code === c.code),
+  );
+}
+
+/** Titres proposés par un modèle plus gros ; sans réponse, la recherche se fait sans eux. */
+async function recallTitles(q: string, signal?: AbortSignal): Promise<string[]> {
+  try {
+    const titles = extractJson((await ask({ task: "recall", q }, signal)).text)?.titles;
+    return (Array.isArray(titles) ? titles : []).filter((x): x is string => typeof x === "string").slice(0, 3);
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    return [];
+  }
+}
+
 export async function rememberStory(q: string, plan: Plan, who: Resolved, signal?: AbortSignal): Promise<Remembered> {
-  const words = plotWords(plan);
+  const [extra, guesses] = await Promise.all([extraCast(q, who.characters), recallTitles(q, signal)]);
+  const chars = [...who.characters, ...extra];
+  const words = plotWords(plan, q, chars.map((c) => c.name));
   const [lists, inTitles, guessed] = await Promise.all([
     Promise.all(
       words.map((w) =>
@@ -226,14 +306,14 @@ export async function rememberStory(q: string, plan: Plan, who: Resolved, signal
     Promise.all(
       words.map((w) =>
         rows<{ sid: number }>(
-          `SELECT r.sid FROM (SELECT rowid FROM fts_story WHERE fts_story MATCH ? ORDER BY rowid LIMIT 60) t
+          `SELECT r.sid FROM (SELECT rowid FROM fts_story WHERE fts_story MATCH ? ORDER BY rowid LIMIT 80) t
            JOIN story_rank r ON r.rank = t.rowid`,
           [`"${w}"`],
         ),
       ),
     ),
     Promise.all(
-      plan.guesses.map(async (g) => {
+      guesses.map(async (g) => {
         const match = ftsWords(g, false);
         if (!match) return [];
         return rows<{ sid: number }>(
@@ -247,29 +327,30 @@ export async function rememberStory(q: string, plan: Plan, who: Resolved, signal
 
   const score = new Map<number, number>();
   const add = (sid: number, n: number) => score.set(sid, (score.get(sid) ?? 0) + n);
+  // Un mot rare pèse bien plus que deux mots courants (« lemming » contre « clé » et « trésor »).
   lists.forEach((list) => {
     if (!list.length || list.length >= MAX_PER_WORD) return;
     const idf = Math.log(DESCRIBED / list.length);
-    for (const { sid } of list) add(sid, idf);
+    for (const { sid } of list) add(sid, (idf * idf) / 7);
   });
-  inTitles.forEach((list) => list.forEach(({ sid }) => add(sid, 3)));
-  guessed.forEach((list, i) => list.forEach(({ sid }, k) => add(sid, 16 - 3 * i - 4 * k)));
+  inTitles.forEach((list) => list.forEach(({ sid }) => add(sid, list.length < 80 ? 6 : 2)));
+  guessed.forEach((list, i) => list.forEach(({ sid }, k) => add(sid, 18 - 3 * i - 5 * k)));
   if (!score.size) return { sids: [], best: 0 };
 
   // Les plus prometteuses, départagées par les personnages et auteurs cités, la période et le
   // nombre de parutions (on se souvient plus souvent d'un classique).
-  const pool = [...score.entries()].sort((a, b) => b[1] - a[1]).slice(0, 120).map(([sid]) => sid);
-  const chars = who.characters.map((c) => c.code);
+  const pool = [...score.entries()].sort((a, b) => b[1] - a[1]).slice(0, 160).map(([sid]) => sid);
+  const codes = chars.map((c) => c.code);
   const [facts, present] = await Promise.all([
     rows<{ sid: number; pubs: number; date: string | null; creators: string | null; kind: string | null }>(
       `SELECT sid, pubs, date, creators, kind FROM story WHERE sid IN (${placeholders(pool.length)})`,
       pool,
     ),
-    chars.length
+    codes.length
       ? rows<{ sid: number; n: number }>(
           `SELECT sid, COUNT(*) AS n FROM story_char WHERE sid IN (${placeholders(pool.length)})
-           AND charactercode IN (${placeholders(chars.length)}) GROUP BY sid`,
-          [...pool, ...chars],
+           AND charactercode IN (${placeholders(codes.length)}) GROUP BY sid`,
+          [...pool, ...codes],
         )
       : Promise.resolve([]),
   ]);
@@ -277,8 +358,8 @@ export async function rememberStory(q: string, plan: Plan, who: Resolved, signal
   const ranked = facts
     .filter((r) => r.kind === "n" || r.kind === "k" || r.kind === null)
     .map((r) => {
-      let s = (score.get(r.sid) ?? 0) + 0.9 * Math.log(1 + (r.pubs ?? 0));
-      if (chars.length) s += 5 * ((cast.get(r.sid) ?? 0) / chars.length) - 2;
+      let s = (score.get(r.sid) ?? 0) + 1.3 * Math.log(1 + (r.pubs ?? 0));
+      if (codes.length) s += 7 * ((cast.get(r.sid) ?? 0) / codes.length) - 3;
       for (const p of who.creators) s += (r.creators ?? "").includes(`:${p.code}`) ? 6 : -4;
       const year = Number((r.date ?? "").slice(0, 4));
       if (year && ((plan.from && year < plan.from) || (plan.to && year > plan.to))) s -= 5;
@@ -345,9 +426,9 @@ export async function answerQuestion(q: string, signal?: AbortSignal): Promise<A
       return { type: "issues", issues, publication: plan.publication, number: plan.number };
     }
   }
-  const resolved = await resolvePlan(plan);
+  const resolved = await resolvePlan(plan, q);
   if (plan.kind === "stats") return { type: "stats", resolved };
-  if (plan.plot.length || plan.guesses.length) {
+  if (plan.plot.length) {
     const found = await rememberStory(q, plan, resolved, signal);
     if (found.sids.length) return { type: "memory", resolved, ...found };
   }

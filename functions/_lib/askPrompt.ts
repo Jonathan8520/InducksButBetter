@@ -2,16 +2,18 @@
  * Consignes de l'assistant, partagées entre la fonction Cloudflare (functions/api/ask.ts) et
  * le navigateur (src/lib/ai.ts, quand un visiteur branche sa propre clé).
  *
- * Trois tâches courtes plutôt qu'un seul gros modèle qui écrit du SQL :
+ * Des tâches courtes plutôt qu'un seul gros modèle qui écrit du SQL :
  *   plan : la question devient une petite fiche de critères (JSON). Le modèle recopie les noms
  *          tels quels ; c'est le site qui retrouve les codes dans la base, donc aucun code
- *          inventé. Consigne d'environ 700 jetons.
+ *          inventé. Consigne d'environ 800 jetons.
+ *   recall : une histoire racontée de mémoire ; un plus gros modèle propose des titres, que le
+ *          site vérifie dans la base avant d'en faire quoi que ce soit.
  *   pick : parmi quelques résumés trouvés par le site, lequel est l'histoire décrite.
  *   sql  : seulement pour les questions de statistiques, que les critères ne savent pas dire.
  */
 import { SCHEMA_DOC } from "./schemaDoc";
 
-export type AskTask = "plan" | "pick" | "sql";
+export type AskTask = "plan" | "recall" | "pick" | "sql";
 
 export interface ChatMessage {
   role: "system" | "user" | "assistant";
@@ -31,17 +33,17 @@ export interface AskRequest {
 }
 
 /** À changer quand une consigne change : les réponses gardées en cache portent ce numéro. */
-export const PROMPT_VERSION = 1;
+export const PROMPT_VERSION = 2;
 
 const PLAN = `You turn a question about Disney comics (ducks, mice) into a JSON object of search criteria for the I.N.D.U.C.K.S. database. The question can be in any language. Reply with the JSON object only.
 
 Fields (leave out every field the question does not call for):
-"kind": "stories" (default) | "issue" (the user wants one numbered magazine issue) | "stats" (a count, ranking or comparison of creators, characters, countries, years or publications; not a list of stories)
+"kind": "stories" (default, any list of stories, even "the most reprinted" or "the longest") | "issue" (the user wants one numbered magazine issue) | "stats" (the answer is numbers, or a ranking of creators, characters, countries, years or publications)
 "characters": character names exactly as written in the question
 "creators": [{"name": full name, "role": "write" | "draw" | "any"}]
 "title": words of a story title the user quotes
-"plot": only when the user describes what happens in a story: 3 to 8 single English words for concrete things or places in it, most distinctive first, no character names
-"guesses": only with "plot": up to 3 original titles of the story, if you recognise it
+"plot": only when the user describes what happens in a story: 4 to 8 single English words a summary of that story would contain (concrete things, places, and a synonym when it helps, like "tibet" and "himalaya"), most distinctive first, no character names
+"plot_fr": the same words in French
 "types": any of "story", "cover", "strip", "illustration", "article", "game", "text"
 "from", "to": first and last year of first publication
 "in": country code where the story was published; "not_in": country code where it was never published (fr, it, us, de, nl, dk, no, se, fi, br, es, gb, gr, pl...)
@@ -54,8 +56,10 @@ Examples:
 "first appearance of Gladstone Gander" -> {"characters":["Gladstone Gander"],"sort":"oldest"}
 "Micky Maus 12 von 1965" -> {"kind":"issue","publication":"Micky Maus","number":"12","from":1965,"to":1965}
 "storie lunghe disegnate da Massimo De Vita negli anni 80 con Macchia Nera" -> {"characters":["Macchia Nera"],"creators":[{"name":"Massimo De Vita","role":"draw"}],"from":1980,"to":1989,"sort":"longest"}
-"the one where Scrooge and Glomgold race for an Inca treasure on top of a mountain" -> {"characters":["Scrooge","Glomgold"],"plot":["inca","treasure","temple","mountain","contest"],"guesses":["The Son of the Sun"]}
+"the one where Scrooge and Glomgold race for an Inca treasure on top of a mountain" -> {"characters":["Scrooge","Glomgold"],"plot":["inca","treasure","temple","andes","contest"],"plot_fr":["inca","trésor","temple","andes","concours"]}
 "quel pays publie le plus Dingo ?" -> {"kind":"stats","characters":["Dingo"]}`;
+
+const RECALL = `You know the Disney duck and mouse comics of Carl Barks, Don Rosa, Romano Scarpa, Floyd Gottfredson, Paul Murry, William Van Horn and others by heart. A reader describes a story from memory, in any language. Reply with JSON only: {"titles":[up to 3 original titles (English, or Italian for Italian stories) of published stories that match, most likely first]}. Use {"titles":[]} if you do not recognise it.`;
 
 const PICK = `A reader describes a Disney comics story from memory. You get numbered candidate stories with their summaries (abbreviations: US = Uncle Scrooge, DD = Donald Duck, HDL = Huey, Dewey and Louie, MM = Mickey Mouse, GO = Goofy, MDS = Magica De Spell, BB = Beagle Boys, GY = Gyro Gearloose).
 Reply with JSON only: {"best":[numbers of the stories that fit the description, best first, at most 3]}. Use {"best":[]} when none fits.`;
@@ -88,6 +92,12 @@ export function buildMessages(req: AskRequest): ChatMessage[] | null {
       { role: "user", content: q },
     ];
   }
+  if (req.task === "recall") {
+    return [
+      { role: "system", content: RECALL },
+      { role: "user", content: q },
+    ];
+  }
   if (req.task === "pick") {
     const list = (Array.isArray(req.candidates) ? req.candidates : []).slice(0, 20).map((c) => clip(c, 420));
     if (!list.length) return null;
@@ -113,4 +123,4 @@ export function buildMessages(req: AskRequest): ChatMessage[] | null {
   return null;
 }
 
-export const MAX_TOKENS: Record<AskTask, number> = { plan: 260, pick: 40, sql: 600 };
+export const MAX_TOKENS: Record<AskTask, number> = { plan: 260, recall: 70, pick: 40, sql: 600 };

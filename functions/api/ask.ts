@@ -9,7 +9,7 @@
  * plafonnée sans facturation ; une fois épuisée, l'appel échoue et le client se débrouille
  * sans (src/lib/ai.ts). Une question déjà posée est rendue par le cache, sans rien consommer.
  */
-import { buildMessages, MAX_TOKENS, PROMPT_VERSION, type AskRequest } from "../_lib/askPrompt";
+import { buildMessages, MAX_TOKENS, PROMPT_VERSION, type AskRequest, type AskTask } from "../_lib/askPrompt";
 
 interface Env {
   AI?: { run: (model: string, input: unknown) => Promise<unknown> };
@@ -26,9 +26,18 @@ interface Context {
  * 5028) : il en faut toujours au moins deux, de familles différentes. Dernier contrôle de la
  * liste : décembre 2026, https://developers.cloudflare.com/workers-ai/models/
  */
-const MODELS = ["@cf/google/gemma-4-26b-a4b-it", "@cf/zai-org/glm-4.7-flash", "@cf/meta/llama-3.3-70b-instruct-fp8-fast"];
-/** Aussi acceptés dans `model`, pour comparer (scripts/ask_bench.mjs). */
-const BENCH = [...MODELS, "@cf/ibm-granite/granite-4.0-h-micro", "@cf/openai/gpt-oss-20b"];
+const GEMMA = "@cf/google/gemma-4-26b-a4b-it";
+const GLM = "@cf/zai-org/glm-4.7-flash";
+const LLAMA = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
+const MODELS: Record<AskTask, string[]> = {
+  plan: [GEMMA, GLM, LLAMA],
+  pick: [GEMMA, GLM, LLAMA],
+  sql: [GEMMA, LLAMA],
+  // Se souvenir d'un titre demande un modèle plus gros ; la consigne est minuscule, donc peu chère.
+  recall: [LLAMA, GEMMA],
+};
+/** Aussi acceptés dans `model`, pour comparer (scripts/ask_bench.ts). */
+const BENCH = [GEMMA, GLM, LLAMA, "@cf/ibm-granite/granite-4.0-h-micro", "@cf/openai/gpt-oss-20b"];
 const CACHE_SECONDS = 7 * 24 * 3600;
 
 const json = (body: unknown, status = 200, cache = "no-store") =>
@@ -88,7 +97,7 @@ export async function onRequestPost(context: Context): Promise<Response> {
   if (known) return known;
 
   const errors: string[] = [];
-  for (const model of forced ? [forced] : MODELS) {
+  for (const model of forced ? [forced] : MODELS[body.task]) {
     try {
       const out = await env.AI.run(model, {
         messages,
