@@ -7,6 +7,16 @@
  * fichiers produits par scripts/og_index.py. Le visiteur, lui, ne voit aucune différence.
  */
 
+/** Fourni par Cloudflare à l'exécution. */
+interface HtmlElement {
+  setInnerContent(text: string): void;
+  setAttribute(name: string, value: string): void;
+}
+declare const HTMLRewriter: new () => {
+  on(selector: string, handlers: { element(e: HtmlElement): void }): InstanceType<typeof HTMLRewriter>;
+  transform(response: Response): Response;
+};
+
 interface Env {
   ASSETS: { fetch: (input: Request | URL | string) => Promise<Response> };
 }
