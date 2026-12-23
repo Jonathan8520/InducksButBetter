@@ -1,66 +1,114 @@
 /**
- * functions/api/ask.ts — Assistant SQL côté serveur (Cloudflare Pages Function).
+ * functions/api/ask.ts — Assistant côté serveur (Cloudflare Pages Function).
  *
- * POST /api/ask { messages: [{ role, content }] } -> { text }
+ * POST /api/ask { task, q, … } -> { text, model }   (cf. functions/_lib/askPrompt.ts)
  *
  * Interroge Workers AI via la liaison `AI` (wrangler.toml) : aucune clé n'est exposée au
- * visiteur. Sur le plan gratuit, l'allocation quotidienne est plafonnée sans facturation ;
- * une fois épuisée, l'appel échoue et le client se rabat sur un autre service.
+ * visiteur, et la consigne est écrite ici : l'adresse ne sert qu'à ces trois tâches, pas de
+ * modèle gratuit pour tout le monde. Sur le plan gratuit, l'allocation quotidienne est
+ * plafonnée sans facturation ; une fois épuisée, l'appel échoue et le client se débrouille
+ * sans (src/lib/ai.ts). Une question déjà posée est rendue par le cache, sans rien consommer.
  */
+import { buildMessages, MAX_TOKENS, PROMPT_VERSION, type AskRequest } from "../_lib/askPrompt";
 
 interface Env {
   AI?: { run: (model: string, input: unknown) => Promise<unknown> };
 }
 
-interface Message {
-  role: "system" | "user" | "assistant";
-  content: string;
+interface Context {
+  request: Request;
+  env: Env;
+  waitUntil?: (p: Promise<unknown>) => void;
 }
 
-const MODELS = ["@cf/qwen/qwen3-30b-a3b-fp8", "@cf/meta/llama-3.3-70b-instruct-fp8-fast"];
-const MAX_CHARS = 24_000;
+/**
+ * Modèles essayés dans l'ordre. Cloudflare en retire plusieurs fois par an (erreur 410, code
+ * 5028) : il en faut toujours au moins deux, de familles différentes. Dernier contrôle de la
+ * liste : décembre 2026, https://developers.cloudflare.com/workers-ai/models/
+ */
+const MODELS = ["@cf/google/gemma-4-26b-a4b-it", "@cf/zai-org/glm-4.7-flash", "@cf/meta/llama-3.3-70b-instruct-fp8-fast"];
+/** Aussi acceptés dans `model`, pour comparer (scripts/ask_bench.mjs). */
+const BENCH = [...MODELS, "@cf/ibm-granite/granite-4.0-h-micro", "@cf/openai/gpt-oss-20b"];
+const CACHE_SECONDS = 7 * 24 * 3600;
 
-const json = (body: unknown, status = 200) =>
+const json = (body: unknown, status = 200, cache = "no-store") =>
   new Response(JSON.stringify(body), {
     status,
-    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": cache },
   });
 
+/** Texte d'une réponse, quelle que soit la forme propre à chaque modèle. */
 function textOf(out: unknown): string | null {
-  if (!out || typeof out !== "object") return typeof out === "string" ? out : null;
+  if (typeof out === "string") return out;
+  if (!out || typeof out !== "object") return null;
   const o = out as Record<string, unknown>;
+  const choices = o.choices as { message?: { content?: unknown } }[] | undefined;
+  const content = Array.isArray(choices) ? choices[0]?.message?.content : undefined;
+  if (typeof content === "string" && content) return content;
   if (typeof o.response === "string") return o.response;
-  const choices = o.choices as { message?: { content?: string } }[] | undefined;
-  if (Array.isArray(choices) && typeof choices[0]?.message?.content === "string") return choices[0].message.content;
-  if (o.result && typeof o.result === "object") return textOf(o.result);
+  // Une réponse JSON arrive parfois déjà lue.
+  if (o.response && typeof o.response === "object") return JSON.stringify(o.response);
+  if (o.result) return textOf(o.result);
   return null;
 }
 
-export async function onRequestPost(context: { request: Request; env: Env }): Promise<Response> {
+async function cacheKey(body: AskRequest, model: string): Promise<Request> {
+  const q = body.q.normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase();
+  const raw = JSON.stringify([PROMPT_VERSION, body.task, q, body.candidates ?? null, body.hints ?? null, body.previous ?? null, model]);
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(raw));
+  const hex = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return new Request(`https://ask.cache/${hex}`);
+}
+
+const edgeCache = (): Cache | null => {
+  try {
+    return (caches as unknown as { default?: Cache }).default ?? null;
+  } catch {
+    return null;
+  }
+};
+
+export async function onRequestPost(context: Context): Promise<Response> {
   const { request, env } = context;
   if (!env.AI) return json({ error: "AI binding unavailable" }, 503);
 
-  let messages: Message[];
+  let body: AskRequest & { model?: string };
   try {
-    const body = (await request.json()) as { messages?: Message[] };
-    messages = (body.messages ?? [])
-      .filter((m) => m && typeof m.content === "string" && ["system", "user", "assistant"].includes(m.role))
-      .slice(-8);
+    body = (await request.json()) as AskRequest & { model?: string };
   } catch {
     return json({ error: "invalid body" }, 400);
   }
-  const size = messages.reduce((n, m) => n + m.content.length, 0);
-  if (!messages.length || size > MAX_CHARS) return json({ error: "invalid request" }, 400);
+  const messages = body && typeof body === "object" && typeof body.q === "string" ? buildMessages(body) : null;
+  if (!messages) return json({ error: "invalid request" }, 400);
+
+  const forced = typeof body.model === "string" && BENCH.includes(body.model) ? body.model : null;
+  const cache = edgeCache();
+  const key = await cacheKey(body, forced ?? "");
+  const known = await cache?.match(key).catch(() => undefined);
+  if (known) return known;
 
   const errors: string[] = [];
-  for (const model of MODELS) {
+  for (const model of forced ? [forced] : MODELS) {
     try {
-      const out = await env.AI.run(model, { messages, max_tokens: 700, temperature: 0.1 });
-      let text = textOf(out);
+      const out = await env.AI.run(model, {
+        messages,
+        max_tokens: MAX_TOKENS[body.task],
+        temperature: 0,
+        // Gemma et GLM réfléchissent par défaut : inutile ici, et la réflexion mangerait
+        // toute la réponse (max_tokens).
+        ...(/gemma|glm/.test(model) ? { chat_template_kwargs: { enable_thinking: false } } : {}),
+      });
+      const text = textOf(out)
+        ?.replace(/<think>[\s\S]*?<\/think>/g, "")
+        .trim();
       if (text) {
-        // Les modèles « raisonneurs » préfixent leur réponse d'un bloc de réflexion.
-        text = text.replace(/<think>[\s\S]*?<\/think>/g, "").trim();
-        return json({ text, model });
+        const res = json({ text, model }, 200, `public, max-age=${CACHE_SECONDS}`);
+        if (cache) {
+          const put = cache.put(key, res.clone()).catch(() => {});
+          if (context.waitUntil) context.waitUntil(put);
+          else await put;
+        }
+        return res;
       }
       errors.push(`${model}: empty`);
     } catch (err) {
@@ -71,5 +119,5 @@ export async function onRequestPost(context: { request: Request; env: Env }): Pr
 }
 
 export function onRequestGet(): Response {
-  return json({ ok: true, usage: "POST { messages }" });
+  return json({ ok: true, usage: "POST { task, q }" });
 }

@@ -110,10 +110,13 @@ async function series(q: string) {
  */
 async function issues(q: string) {
   const m = q.trim().match(/^(.+?)[\s#nº°.]*(\d[\w\-./]*)$/i);
-  if (!m) return [];
-  const pubPart = m[1].trim();
-  const number = m[2];
-  if (!pubPart) return [];
+  return m && m[1].trim() ? issuesByName(m[1].trim(), m[2]) : [];
+}
+
+export type IssueHit = OmniResults["issues"][number];
+
+/** Un numéro d'après le nom (ou le code) de sa publication ; l'année départage les homonymes. */
+export async function issuesByName(pubPart: string, number: string, year?: number | null): Promise<IssueHit[]> {
   let pubs: string[] = [];
   if (pubPart.includes("/")) {
     pubs = [pubPart];
@@ -148,8 +151,10 @@ async function issues(q: string) {
   // Titre exact d'abord (« Micky Maus 1 » avant « Micky Maus Comics 1 »), puis l'ordre de
   // préférence (pays de l'interface, publications les plus longues).
   const want = norm(pubPart);
-  const rank = (x: OmniResults["issues"][number]) =>
-    (norm(x.publicationTitle ?? "") === want ? 0 : 100) + preferred.indexOf(x.publicationcode);
+  const rank = (x: IssueHit) =>
+    (year && x.date?.startsWith(String(year)) ? 0 : 200) +
+    (norm(x.publicationTitle ?? "") === want ? 0 : 100) +
+    preferred.indexOf(x.publicationcode);
   return found.sort((a, b) => rank(a) - rank(b));
 }
 

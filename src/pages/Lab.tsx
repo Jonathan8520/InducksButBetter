@@ -130,21 +130,14 @@ export default function Lab() {
     setThinking(true);
     setAiNote(null);
     try {
-      let answer = await ask([{ role: "user", content: qn }], ctrl.signal);
+      let answer = await ask({ task: "sql", q: qn }, ctrl.signal);
       let generated = extractSql(answer.text);
       if (!generated || !isReadOnly(generated)) throw new Error(t("lab.aiNoSql"));
       setSql(generated);
       let failure = await run(generated);
       // Une seconde chance : le modèle voit l'erreur de SQLite et corrige sa requête.
       if (failure && !ctrl.signal.aborted) {
-        answer = await ask(
-          [
-            { role: "user", content: qn },
-            { role: "assistant", content: "```sql\n" + generated + "\n```" },
-            { role: "user", content: `SQLite error: ${failure}\nFix the query. Reply with SQL only.` },
-          ],
-          ctrl.signal,
-        );
+        answer = await ask({ task: "sql", q: qn, previous: generated, error: failure }, ctrl.signal);
         generated = extractSql(answer.text);
         if (generated && isReadOnly(generated)) {
           setSql(generated);

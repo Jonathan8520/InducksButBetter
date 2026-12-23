@@ -1,0 +1,116 @@
+/**
+ * Consignes de l'assistant, partagées entre la fonction Cloudflare (functions/api/ask.ts) et
+ * le navigateur (src/lib/ai.ts, quand un visiteur branche sa propre clé).
+ *
+ * Trois tâches courtes plutôt qu'un seul gros modèle qui écrit du SQL :
+ *   plan : la question devient une petite fiche de critères (JSON). Le modèle recopie les noms
+ *          tels quels ; c'est le site qui retrouve les codes dans la base, donc aucun code
+ *          inventé. Consigne d'environ 700 jetons.
+ *   pick : parmi quelques résumés trouvés par le site, lequel est l'histoire décrite.
+ *   sql  : seulement pour les questions de statistiques, que les critères ne savent pas dire.
+ */
+import { SCHEMA_DOC } from "./schemaDoc";
+
+export type AskTask = "plan" | "pick" | "sql";
+
+export interface ChatMessage {
+  role: "system" | "user" | "assistant";
+  content: string;
+}
+
+export interface AskRequest {
+  task: AskTask;
+  /** Question du visiteur. */
+  q: string;
+  /** pick : histoires candidates, « numéro. titre (année) : résumé ». */
+  candidates?: string[];
+  /** sql : codes déjà reconnus par le site, et essai précédent à corriger. */
+  hints?: string;
+  previous?: string;
+  error?: string;
+}
+
+/** À changer quand une consigne change : les réponses gardées en cache portent ce numéro. */
+export const PROMPT_VERSION = 1;
+
+const PLAN = `You turn a question about Disney comics (ducks, mice) into a JSON object of search criteria for the I.N.D.U.C.K.S. database. The question can be in any language. Reply with the JSON object only.
+
+Fields (leave out every field the question does not call for):
+"kind": "stories" (default) | "issue" (the user wants one numbered magazine issue) | "stats" (a count, ranking or comparison of creators, characters, countries, years or publications; not a list of stories)
+"characters": character names exactly as written in the question
+"creators": [{"name": full name, "role": "write" | "draw" | "any"}]
+"title": words of a story title the user quotes
+"plot": only when the user describes what happens in a story: 3 to 8 single English words for concrete things or places in it, most distinctive first, no character names
+"guesses": only with "plot": up to 3 original titles of the story, if you recognise it
+"types": any of "story", "cover", "strip", "illustration", "article", "game", "text"
+"from", "to": first and last year of first publication
+"in": country code where the story was published; "not_in": country code where it was never published (fr, it, us, de, nl, dk, no, se, fi, br, es, gb, gr, pl...)
+"min_pages", "max_pages"
+"sort": "oldest" (also for a first appearance) | "newest" | "most_printed" (famous, classic, best known) | "longest"
+"publication", "number": with kind "issue"
+
+Examples:
+"histoires de Marco Rota inédites en Norvège" -> {"creators":[{"name":"Marco Rota","role":"any"}],"types":["story"],"not_in":"no"}
+"first appearance of Gladstone Gander" -> {"characters":["Gladstone Gander"],"sort":"oldest"}
+"Micky Maus 12 von 1965" -> {"kind":"issue","publication":"Micky Maus","number":"12","from":1965,"to":1965}
+"storie lunghe disegnate da Massimo De Vita negli anni 80 con Macchia Nera" -> {"characters":["Macchia Nera"],"creators":[{"name":"Massimo De Vita","role":"draw"}],"from":1980,"to":1989,"sort":"longest"}
+"the one where Scrooge and Glomgold race for an Inca treasure on top of a mountain" -> {"characters":["Scrooge","Glomgold"],"plot":["inca","treasure","temple","mountain","contest"],"guesses":["The Son of the Sun"]}
+"quel pays publie le plus Dingo ?" -> {"kind":"stats","characters":["Dingo"]}`;
+
+const PICK = `A reader describes a Disney comics story from memory. You get numbered candidate stories with their summaries (abbreviations: US = Uncle Scrooge, DD = Donald Duck, HDL = Huey, Dewey and Louie, MM = Mickey Mouse, GO = Goofy, MDS = Magica De Spell, BB = Beagle Boys, GY = Gyro Gearloose).
+Reply with JSON only: {"best":[numbers of the stories that fit the description, best first, at most 3]}. Use {"best":[]} when none fits.`;
+
+const SQL = `You translate questions about Disney comics into ONE SQLite query for the I.N.D.U.C.K.S. database described below.
+
+Rules:
+- Reply with the SQL only, inside one \`\`\`sql block. No explanation.
+- Read-only: a single SELECT (WITH allowed). Always end with LIMIT (<= 200) unless the query aggregates to few rows.
+- Use the codes given after the question. For any other name, find the code with: SELECT key FROM fts_person WHERE fts_person MATCH '"don rosa"' (lower-case, no accents); fts_character works the same way and covers names in every language.
+- Countries are lower-case ISO codes (fr, it, us, de, nl, dk, no, se, fi, br, es…).
+- Prefer the clustered tables: person_story for stories of a creator, character_story for stories of a character, story_country for countries, story_pub for printings, toc for issue contents.
+- "Who draws character X most", "characters most drawn by Y": character_top and person_top are precomputed. "How many stories per year": person.years and character.years.
+- The database is read over the network page by page: every scanned row costs time. story.pubs (number of printings) and story.countries are precomputed: use them, never COUNT over story_pub for that.
+- Return readable columns (name, title, date), and keep the code column named storycode, issuecode, publicationcode, personcode or charactercode: the site turns those into links.
+- story.date and issue.date are text 'YYYY-MM-DD' with variable precision: compare with prefixes, e.g. date >= '1950' AND date < '1960'.
+
+Schema:
+${SCHEMA_DOC}`;
+
+const clip = (s: unknown, n: number) => (typeof s === "string" ? s.slice(0, n) : "");
+
+/** Messages d'une tâche. Tout ce qui vient du visiteur est borné. */
+export function buildMessages(req: AskRequest): ChatMessage[] | null {
+  const q = clip(req.q, 400).trim();
+  if (!q) return null;
+  if (req.task === "plan") {
+    return [
+      { role: "system", content: PLAN },
+      { role: "user", content: q },
+    ];
+  }
+  if (req.task === "pick") {
+    const list = (Array.isArray(req.candidates) ? req.candidates : []).slice(0, 20).map((c) => clip(c, 420));
+    if (!list.length) return null;
+    return [
+      { role: "system", content: PICK },
+      { role: "user", content: `Description: ${q}\n\nCandidates:\n${list.join("\n")}` },
+    ];
+  }
+  if (req.task === "sql") {
+    const hints = clip(req.hints, 800);
+    const messages: ChatMessage[] = [
+      { role: "system", content: SQL },
+      { role: "user", content: hints ? `${q}\n\nKnown codes: ${hints}` : q },
+    ];
+    if (req.previous && req.error) {
+      messages.push(
+        { role: "assistant", content: "```sql\n" + clip(req.previous, 3000) + "\n```" },
+        { role: "user", content: `SQLite error: ${clip(req.error, 300)}\nFix the query. Reply with SQL only.` },
+      );
+    }
+    return messages;
+  }
+  return null;
+}
+
+export const MAX_TOKENS: Record<AskTask, number> = { plan: 260, pick: 40, sql: 600 };
