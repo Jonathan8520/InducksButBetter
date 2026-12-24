@@ -106,7 +106,11 @@ ASK_OFF=1 IBB_DB=… pnpm exec vitest run --config scripts/ask_bench.config.ts  
 ASK_MODEL=plan:@cf/zai-org/glm-4.7-flash IBB_DB=… pnpm exec vitest run --config scripts/ask_bench.config.ts
 ```
 
-BENCH
+Relevé du 24 décembre 2026 : 28 sur 30 pour les questions qui ont servi au réglage, 23 sur 24 pour celles du contrôle et
+13 sur 14 pour les dernières ajoutées. Ces deux séries ont déjà servi à trouver des défauts : elles ne sont plus neutres.
+Toutes les questions chiffrées passent. Les quatre ratés sont des histoires racontées de mémoire dont le résumé tient en
+une phrase ; c'est là que les modèles varient le plus, d'une heure à l'autre. Une question lue sur place répond en
+quelques dixièmes de seconde, une question lue par l'IA pour la première fois en deux secondes environ.
 Cloudflare retire des modèles plusieurs fois par an : si l'assistant ne répond plus, vérifier d'abord la liste de
 `functions/api/ask.ts`.
 

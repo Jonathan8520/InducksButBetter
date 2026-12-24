@@ -26,14 +26,15 @@ export const SMALL = /^(?:l|la|le|les|un|une|des|du|de|d|et|en|au|aux|par|sont|t
  * Transforme une saisie libre en requête FTS5 sûre : chaque mot entre guillemets (aucun
  * opérateur ne passe), le dernier en préfixe pour suggérer pendant la frappe.
  */
-export function ftsWords(input: string, prefixLast = true): string | null {
+export function ftsWords(input: string, prefixLast = true, everyWord = false): string | null {
   const words = norm(input)
     .replace(/["*^:()]/g, " ")
     .split(/[\s\-–—_,.;!?'’/\\]+/u)
     .filter((w) => w.length > 0);
   if (!words.length) return null;
   // Les mots de liaison ne départagent rien et coûtent cher : « le » est dans un titre français sur cinq.
-  const telling = words.filter((w) => !SMALL.test(w));
+  // `everyWord` les garde : un titre complet se retrouve mieux avec eux.
+  const telling = everyWord ? words : words.filter((w) => !SMALL.test(w));
   return (telling.length ? telling : words)
     .map((w, i, all) => (prefixLast && i === all.length - 1 ? `"${w}"*` : `"${w}"`))
     .join(" ");

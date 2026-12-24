@@ -13,6 +13,8 @@ export interface Plan {
   kind: "stories" | "issue" | "stats";
   /** Question chiffrée : quoi compter, et par quoi classer (null : un seul nombre). */
   count: CountWhat;
+  /** Le modèle demande un compte que le site ne fait pas (« combien de personnages »). */
+  uncountable: boolean;
   by: CountBy | null;
   characters: string[];
   creators: { name: string; role: "any" | "write" | "draw" }[];
@@ -93,10 +95,15 @@ export function readPlan(raw: Record<string, unknown>): Plan {
   let from = int(raw.from, 1900, 2100);
   let to = int(raw.to, 1900, 2100);
   if (from && to && from > to) [from, to] = [to, from];
+  const by = BYS.find((x) => x === raw.by) ?? null;
+  // Un classement d'auteurs n'a pas d'ordre de tri : « les histoires de Barks les plus rééditées »,
+  // que le modèle prend parfois pour un chiffre, est une liste d'histoires.
+  const askedList = raw.kind === "stats" && !!raw.sort && allCreators.length > 0 && (by === null || by === "creator" || by === "artist" || by === "writer");
   return {
-    kind: raw.kind === "issue" || raw.kind === "stats" ? raw.kind : "stories",
+    kind: raw.kind === "issue" || (raw.kind === "stats" && !askedList) ? raw.kind : "stories",
     count: COUNTS.find((x) => x === raw.count) ?? "stories",
-    by: BYS.find((x) => x === raw.by) ?? null,
+    uncountable: raw.kind === "stats" && raw.count !== undefined && !COUNTS.some((x) => x === raw.count),
+    by,
     characters: characters.slice(0, MAX_CHARACTERS),
     creators: allCreators.slice(0, MAX_CREATORS),
     title: text(raw.title),

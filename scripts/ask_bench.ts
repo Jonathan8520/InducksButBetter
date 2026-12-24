@@ -112,7 +112,7 @@ const FRESH: Case[] = [
   { q: "storie disegnate da Massimo De Vita con Topolino negli anni 80", where: `${STORIES} AND x.sid IN (${by("MDV", "ai")}) AND x.sid IN (${cast("MM")}) AND x.date>='1980' AND x.date<'1990'` },
   { q: "couvertures dessinées par Don Rosa", where: `x.kind='c' AND x.sid IN (${by("DR", "ai")})` },
   { q: "les histoires les plus publiées avec Tic et Tac", where: `${STORIES} AND x.sid IN (${cast("Chip")}) AND x.sid IN (${cast("Dale")})`, top: "x.pubs DESC, x.sid LIMIT 10" },
-  { q: "Daniel Branca stories longer than 20 pages", where: `${STORIES} AND x.sid IN (${by("DBr")}) AND x.pages>=20` },
+  { q: "Daniel Branca stories longer than 20 pages", where: `${STORIES} AND x.sid IN (${by("DBr")}) AND x.pages>20` },
   { q: "Picsou cherche le trésor de ses ancêtres dans un vieux château hanté en Écosse", story: ["W OS  189-02"] },
   { q: "Donald makes rain for the farmers and causes an ice storm", story: ["W WDC 156-01"] },
   { q: "Donald cherche un timbre très rare en Guyane britannique", story: ["W OS  422-02"] },

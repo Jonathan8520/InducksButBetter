@@ -254,6 +254,13 @@ describe("photos d'auteurs", () => {
 });
 
 describe("fiche de critères de l'assistant", () => {
+  it("ne prend pas une liste pour un chiffre, ni un compte inconnu pour un nombre d'histoires", () => {
+    expect(readPlan({ kind: "stats", count: "stories", by: "creator", creators: [{ name: "Carl Barks" }], sort: "most_printed" }).kind).toBe("stories");
+    expect(readPlan({ kind: "stats", by: "country", characters: ["Dingo"], sort: "most_printed" }).kind).toBe("stats");
+    expect(readPlan({ kind: "stats", count: "characters" }).uncountable).toBe(true);
+    expect(readPlan({ kind: "stats", count: "covers" }).uncountable).toBe(false);
+  });
+
   it("lit une réponse entourée de texte", () => {
     expect(extractJson('Voici :\n```json\n{"characters":["Picsou"]}\n```')).toEqual({ characters: ["Picsou"] });
     expect(extractJson("désolé")).toBeNull();

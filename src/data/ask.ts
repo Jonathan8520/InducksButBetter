@@ -220,7 +220,7 @@ export async function rememberStory(q: string, plan: Plan, who: Resolved, titles
     Promise.all(words.slice(0, 6).map((w) => byRank("fts_story", `"${w}"`, 60))),
     Promise.all(
       guesses.map((g) => {
-        const match = ftsWords(g, false);
+        const match = ftsWords(g, false, true);
         return match ? byRank("fts_story", match, 3) : [];
       }),
     ),
@@ -340,6 +340,8 @@ const wantsIssues = (p: Plan) =>
   !p.characters.length && !p.creators.length && !p.plot.length && !p.title && !p.in.length && !p.notIn.length && !p.pagesMin && !p.pagesMax &&
   (p.kind === "issue" || (!p.types.some((k) => k !== "n" && k !== "k") && (!p.sort || p.sort === "date_desc" || p.sort === "date_asc")));
 
+const HOW_MANY = /^\W*(?:how many|combien|wie viele|quant[ei]|cuant[ao]s|quant[ao]s|hoeveel)\b/;
+
 /** Un numéro et le nom entier (ou le code) de son magazine : « PM 272 », « Topolino 3000 ». */
 async function issueNamed(q: string): Promise<Answer | null> {
   const found = splitNumber(q);
@@ -401,8 +403,11 @@ export async function answerQuestion(q: string, signal?: AbortSignal, onStage?: 
     if (of) return { type: "issues", issues: await issuesOf(of.code, from), what: of.title, sure: false, of };
   }
   if (plan.kind === "stats") {
+    // « Combien d'histoires a écrites Martina ? » veut un nombre, pas le classement de ses confrères.
+    if (HOW_MANY.test(norm(q)) && plan.creators.length && (plan.by === "artist" || plan.by === "writer" || plan.by === "creator")) plan.by = null;
     const [pub] = publication ? await publicationsByName(publication, 1) : [];
     const resolved = await resolvePlan(plan, q);
+    if (plan.uncountable) return { ...(await searchAnswer(resolved)), uncounted: true };
     // Un nom inconnu fausserait le compte : mieux vaut ne rien dire que dire un chiffre faux.
     if (!plan.by && !publication && (plan.count === "stories" || plan.count === "covers")) {
       // « Combien de… » : le nombre est en tête de la liste, avec les histoires pour preuve.

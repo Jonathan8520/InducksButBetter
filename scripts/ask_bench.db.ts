@@ -20,3 +20,6 @@ export async function fanOut<T>(build: (part: (string | number)[]) => { sql: str
   const { sql, params } = build(keys);
   return rows<T>(sql, params);
 }
+
+/** Le manifeste publié avec la base (data/home.ts) : sans intérêt ici. */
+export const manifest = async () => ({ version: "", totalBytes: 0, built: null, dump: null });
