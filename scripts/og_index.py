@@ -95,6 +95,13 @@ def when(date: str | None) -> str:
     return f"{MONTHS[int(month) - 1]} {date[:4]}" if month.isdigit() and 1 <= int(month) <= 12 else date[:4]
 
 
+def photo_url(path: str) -> str:
+    """Vignette Wikimedia Commons, comme photoUrl() dans src/lib/photos.ts."""
+    folder, _, name = path.rpartition("/")
+    name = quote(name, safe="-_.!~*'()")
+    return f"https://upload.wikimedia.org/wikipedia/commons/thumb/{folder}/{name}/250px-{name}"
+
+
 def plural(n: int, word: str) -> str:
     return f"{n:,} {word}{'s' if n > 1 else ''}".replace(",", " ")
 
@@ -140,7 +147,7 @@ def main() -> int:
 
     photos = {}
     if db.execute("SELECT 1 FROM sqlite_master WHERE name = 'person_photo'").fetchone():
-        photos = {code: path for code, path in db.execute("SELECT code, path FROM person_photo")}
+        photos = {code: photo_url(path) for code, path in db.execute("SELECT code, path FROM person_photo")}
     creators = {}
     for code, name, cc, born, died, roles, n in db.execute(
             "SELECT code, name, nationality, born, died, roles, stories FROM person"):
@@ -148,7 +155,7 @@ def main() -> int:
         job = " et ".join(x for x in ("scénario" if did & {"p", "w"} else "", "dessin" if did & {"a", "i"} else "") if x)
         life = "-".join(x[:4] for x in (born, died) if x and x[:4].isdigit())
         text = [job.capitalize(), countries.get(cc or "", ""), life, plural(n, "histoire") if n else ""]
-        creators[code] = [name or code, ", ".join(x for x in text if x), f"commons|{photos[code]}" if code in photos else ""]
+        creators[code] = [name or code, ", ".join(x for x in text if x), photos.get(code, "")]
 
     names = {code: name for code, name in db.execute("SELECT code, name FROM character_label WHERE lang = 'fr'")}
     chars = {}

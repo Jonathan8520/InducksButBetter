@@ -7,8 +7,6 @@
  * fichiers produits par scripts/og_index.py. Le visiteur, lui, ne voit aucune différence.
  */
 
-import { photoUrl } from "../../src/lib/photos";
-
 /** Fourni par Cloudflare à l'exécution. */
 interface HtmlElement {
   setInnerContent(text: string, options?: { html: boolean }): void;
@@ -78,11 +76,11 @@ export function segments(ctx: Ctx): string[] {
 /** Image intermédiaire d'Inducks, comme mediumUrl dans src/lib/inducks.ts. */
 export function imageUrl(img: string | undefined): string | null {
   if (!img) return null;
+  // Une photo d'auteur est déjà une adresse entière (scripts/og_index.py).
+  if (img.startsWith("https://")) return img;
   const i = img.indexOf("|");
   const site = i === -1 ? "webusers" : img.slice(0, i);
   const path = i === -1 ? img : img.slice(i + 1);
-  // Photo d'auteur sur Wikimedia Commons (cf. src/lib/photos.ts).
-  if (site === "commons") return photoUrl(path, 250);
   const source = site === "webusers" ? `https://outducks.org/webusers/webusers/${path}` : `https://outducks.org/${site}/${path}`;
   return `https://inducks.org/hr.php?image=${encodeURIComponent(source)}&normalsize=1`;
 }

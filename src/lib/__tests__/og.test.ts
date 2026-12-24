@@ -42,6 +42,15 @@ const ask = (get: (c: Ctx) => Promise<Response>, path: string, readable = true) 
     },
   });
 
+describe("fonctions Cloudflare", () => {
+  it("ne lisent rien hors de functions/ : la publication ne reçoit que ce dossier et le site compilé", () => {
+    const files = import.meta.glob<string>("../../../functions/**/*.ts", { query: "?raw", import: "default", eager: true });
+    expect(Object.keys(files).length).toBeGreaterThan(5);
+    const outside = Object.entries(files).filter(([, text]) => /from "[^"]*(?:src|scripts)\//.test(text));
+    expect(outside.map(([name]) => name)).toEqual([]);
+  });
+});
+
 describe("fiches partagées", () => {
   it("un numéro : sa couverture et sa date, ou à défaut le nom de son magazine", async () => {
     const found = await (await ask(issue, "fr/PM/300")).text();

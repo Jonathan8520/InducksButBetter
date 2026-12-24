@@ -76,6 +76,15 @@ jobs:
       - name: Compiler le site
         run: pnpm run build
 
+      # Comme le fera Cloudflare à la fin : avec functions/ et le site compilé, rien d'autre. Une
+      # fonction qui irait chercher un fichier ailleurs échoue ici, avant de construire la base.
+      - name: Compiler les fonctions
+        run: |
+          DIR=$(mktemp -d)
+          cp -r functions wrangler.toml "$DIR/"
+          mkdir "$DIR/dist" && touch "$DIR/dist/index.html"
+          cd "$DIR" && npx --yes wrangler@4 pages functions build --outdir out
+
       # --- Données -------------------------------------------------------------------
       - name: Date du jour
         id: day
@@ -254,9 +263,8 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: npx --yes wrangler@4 pages project create inducksbutbetter-demo --production-branch=main
 
-      # Avec la liaison Workers AI (assistant SQL sans clé). Si le jeton n'a pas les droits
-      # nécessaires, on republie sans elle : le site reste en ligne et l'assistant se rabat
-      # sur un service public.
+      # Avec la liaison Workers AI. Si le jeton n'a pas les droits nécessaires, on republie sans
+      # elle : le site reste en ligne et lit les questions tout seul.
       - name: Publier sur Cloudflare Pages
         id: deploy
         continue-on-error: true
