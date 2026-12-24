@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Page, PageHead, Section } from "../components/page";
 import { Empty } from "../components/ui/States";
 import { ButtonLink } from "../components/ui/Button";
+import { ReportLink } from "../components/ReportDialog";
 import { dbInfo } from "../data/home";
 import { formatDate } from "../lib/format";
 import { DUCKDLE } from "../lib/duckdle";
@@ -20,7 +21,9 @@ export default function About() {
     <Page title={t("about.title")}>
       <PageHead title={t("about.title")} lead={t("about.lead")} />
       <div className="prose measure about">
-        <p>{t("about.who")}</p>
+        <p>
+          {t("about.who")} <ReportLink />
+        </p>
         <Section title={t("about.dataTitle")}>
           <p>
             <Text k="about.data" href="https://inducks.org" />{" "}

@@ -1,12 +1,13 @@
 import { useSyncExternalStore } from "react";
 
-/** État d'interface non persistant : menu du téléphone, notifications. */
+/** État d'interface non persistant : menu du téléphone, message au site, notifications. */
 interface UiState {
   more: boolean;
+  report: boolean;
   toasts: { id: number; text: string; tone?: "ok" | "error" }[];
 }
 
-let state: UiState = { more: false, toasts: [] };
+let state: UiState = { more: false, report: false, toasts: [] };
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((l) => l());
 

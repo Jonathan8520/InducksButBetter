@@ -147,6 +147,22 @@ principaux sur le site compilé), puis publication sur Cloudflare Pages (secrets
 `CLOUDFLARE_ACCOUNT_ID`). Le même workflow publie un miroir sur GitHub Pages dès que Pages est
 activé dans les réglages du dépôt (source : GitHub Actions).
 
+### « Une erreur, une idée ? »
+
+Le lien au pied des pages envoie un message sans compte. `functions/api/report.ts` en fait une issue publique, sur le
+dépôt du site d'où il vient : celui-ci ou [Duckdle](https://github.com/Jonathan8520/duckdle), qui n'a pas de serveur et
+se sert du même service. Le texte est mis dans un bloc, donc sans mention ni lien ; un champ piège et une limite de
+trente messages par jour et par site arrêtent les robots. Rien n'est gardé sur le visiteur.
+
+Il faut un jeton GitHub, dans le secret `GITHUB_TOKEN` du projet Cloudflare Pages :
+
+1. GitHub, *Settings > Developer settings > Fine-grained tokens* : accès aux seuls dépôts `InducksButBetter` et
+   `duckdle`, permission *Issues : Read and write*, rien d'autre.
+2. Cloudflare, *Workers & Pages > inducksbutbetter-demo > Settings > Variables and Secrets* : un secret nommé
+   `GITHUB_TOKEN`. Il sert à partir de la publication suivante (elle a lieu chaque nuit).
+
+Sans jeton, ou une fois qu'il a expiré, le formulaire garde le texte et propose de l'écrire directement sur GitHub.
+
 La liaison Workers AI (`wrangler.toml`) alimente `functions/api/ask.ts`. Sur le plan gratuit,
 l'allocation quotidienne est plafonnée sans facturation possible ; une fois épuisée, la question se
 cherche avec les mots que le site reconnaît, sans assistant.

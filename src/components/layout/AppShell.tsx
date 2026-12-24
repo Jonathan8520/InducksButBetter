@@ -7,6 +7,7 @@ import { Logo } from "./Logo";
 import { BROWSE, HOME, SAGAS, isActive } from "./nav";
 import { AskBox } from "../AskBox";
 import { Preferences } from "../Preferences";
+import { ReportDialog, ReportLink } from "../ReportDialog";
 import { Sheet } from "../ui/Overlay";
 import { IconButton } from "../ui/Button";
 import { ui, useUi } from "../../lib/ui";
@@ -99,6 +100,7 @@ function More() {
       </nav>
       <DuckdleLink className="explore-nav__sister" />
       <Preferences />
+      <ReportLink />
     </Sheet>
   );
 }
@@ -223,16 +225,18 @@ export function AppShell({ children }: { children: ReactNode }) {
             {t("footer.disclaimer")}
           </p>
           <Preferences />
-          <p className="muted">
+          <p className="muted site-foot__links">
             <Link className="link" to={routes.about()}>
               {t("nav.about")}
-            </Link>{" "}
+            </Link>
+            <ReportLink />
           </p>
         </footer>
       </div>
 
       <TabBar />
       <More />
+      <ReportDialog />
       <Toasts />
     </div>
   );

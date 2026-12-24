@@ -804,3 +804,88 @@ a.country-tag:hover {
   border-bottom: 1px solid var(--line);
   vertical-align: top;
 }
+
+/* « Une erreur, une idée ? » : le lien au pied des pages, et son formulaire. */
+button.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+.site-foot__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+}
+.report {
+  display: grid;
+  gap: 14px;
+  padding: 4px 22px 22px;
+}
+.report__kinds {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.report__kinds label {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.report__kinds .is-on {
+  border-color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--ink);
+}
+.report__kinds input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.report__kinds label:focus-within {
+  outline: 2px solid var(--link);
+  outline-offset: 2px;
+}
+.report textarea {
+  width: 100%;
+  min-height: 120px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  /* 16 px au moins : en dessous, l'iPhone zoome sur le champ. */
+  font-size: 16px;
+  line-height: 1.45;
+  resize: vertical;
+}
+.report__trap {
+  position: absolute;
+  left: -9999px;
+}
+.report__note {
+  color: var(--ink-3);
+  font-size: var(--t-xs);
+}
+.report__note a,
+.report__failed a {
+  color: var(--link);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.report__failed {
+  font-weight: 600;
+}
+.report__acts {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 18px;
+}

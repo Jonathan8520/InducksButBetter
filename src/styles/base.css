@@ -58,7 +58,7 @@ a {
   text-decoration: none;
 }
 
-a.link,
+.link,
 .prose a {
   color: var(--link);
   text-decoration: underline;
@@ -67,7 +67,7 @@ a.link,
   text-decoration-color: color-mix(in srgb, var(--link) 35%, transparent);
   transition: text-decoration-color 0.15s;
 }
-a.link:hover,
+.link:hover,
 .prose a:hover {
   text-decoration-color: currentColor;
 }
