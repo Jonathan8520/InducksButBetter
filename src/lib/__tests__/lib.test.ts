@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ftsTrigram, ftsWords, highlight, norm, packCode } from "../text";
+import { ftsTrigram, ftsWords, highlight, norm, packCode, nameKey } from "../text";
 import { decodeSegment, routes, splitIssue } from "../routes";
 import { parseCollection } from "../collection";
 import { extractJson, extractSql, isReadOnly } from "../ai";
@@ -67,6 +67,9 @@ describe("assistant", () => {
   it("extrait une requête d'une réponse en Markdown", () => {
     expect(extractSql("Voici :\n```sql\nSELECT 1;\n```")).toBe("SELECT 1");
     expect(extractSql("pas de requête")).toBeNull();
+    // Un point-virgule entre guillemets n'arrête pas la requête ; un bloc coupé n'en est pas une.
+    expect(extractSql("```sql\nSELECT GROUP_CONCAT(name, '; ') FROM person; SELECT 2\n```")).toBe("SELECT GROUP_CONCAT(name, '; ') FROM person");
+    expect(extractSql("```sql\nSELECT name FROM per")).toBeNull();
   });
   it("refuse toute écriture", () => {
     expect(isReadOnly("SELECT * FROM story")).toBe(true);
@@ -74,6 +77,9 @@ describe("assistant", () => {
     expect(isReadOnly("DROP TABLE story")).toBe(false);
     expect(isReadOnly("SELECT 1; DELETE FROM story")).toBe(false);
     expect(isReadOnly("SELECT 'drop table' AS x")).toBe(true);
+    expect(isReadOnly("SELECT REPLACE(title, 'a', 'b') FROM story")).toBe(true);
+    expect(isReadOnly("REPLACE INTO story VALUES (1)")).toBe(false);
+    expect(isReadOnly("WITH a AS (SELECT 1) REPLACE INTO story SELECT * FROM a")).toBe(false);
   });
 });
 
@@ -316,10 +322,23 @@ describe("fiche de critères de l'assistant", () => {
     ]);
     expect(plan.types).toEqual(["n", "k", "c"]);
     expect([plan.from, plan.to]).toEqual([1950, 1999]);
-    expect([plan.in, plan.notIn]).toEqual(["gb", null]);
+    // La base écrit « uk » ; un nom de pays en toutes lettres n'est pas un code, et ça se dit.
+    expect([plan.in, plan.notIn]).toEqual([["uk"], []]);
+    expect(plan.dropped).toEqual(["France"]);
     expect(plan.pagesMin).toBeNull();
     expect(plan.sort).toBe("pages");
     expect(plan.number).toBe("300");
+  });
+
+  it("prend plusieurs pays et signale ce qui dépasse", () => {
+    const plan = readPlan({ in: "fr, it", not_in: ["GB", "uk", "de"], characters: Array.from({ length: 10 }, (_, i) => `P${i}`) });
+    expect([plan.in, plan.notIn]).toEqual([["fr", "it"], ["uk", "de"]]);
+    expect(plan.characters).toHaveLength(8);
+    expect(plan.dropped).toEqual(["P8", "P9"]);
+  });
+
+  it("compare les noms sans ponctuation, comme la base", () => {
+    expect(["Prof. Pardal", "Blanche-Neige", "Chip 'n' Dale", "Tic & Tac", " Géo  Trouvetou"].map(nameKey)).toEqual(["prof pardal", "blanche neige", "chip n dale", "tic tac", "geo trouvetou"]);
   });
 
   it("retrouve dans la question un nom mal recopié par le modèle", () => {

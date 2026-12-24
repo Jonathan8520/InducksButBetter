@@ -134,6 +134,9 @@ export function languageName(code: unknown): string {
 /** Le pays d'un code de numéro ou de publication : « fr/PM  272 » -> « fr ». */
 export const countryOf = (code: string) => code.split("/")[0];
 
+/** « fr,it » → « France, Italie ». */
+export const countryNames = (codes: string | undefined) => (codes ?? "").split(",").filter(Boolean).map((c) => countryName(c)).join(", ");
+
 /** Langue des données préférée : celle de l'interface, avec quelques équivalences. */
 export function dataLanguages(): string[] {
   const lang = (i18n.resolvedLanguage || "en").split("-")[0];

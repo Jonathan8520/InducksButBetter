@@ -8,8 +8,8 @@ name: Build & deploy
 # Garde-fous :
 #   - une base qui échoue aux contrôles (scripts/check_db.py) n'est jamais publiée ;
 #   - si inducks.org ne répond pas, la base est refaite avec le dernier export gardé, et à
-#     défaut la dernière base valide est republiée telle quelle : le site ne tombe jamais à
-#     cause d'une panne en amont ;
+#     défaut la dernière base valide est mise à niveau et republiée : le site ne tombe jamais
+#     à cause d'une panne en amont ;
 #   - GitHub désactive les tâches planifiées d'un dépôt sans activité depuis 60 jours ; la
 #     dernière étape réactive ce workflow à chaque exécution.
 
@@ -136,7 +136,7 @@ jobs:
           # inducks.org refuse parfois plusieurs connexions de suite : essais courts et nombreux.
           # Anubis peut répondre 200 avec une page HTML : on vérifie que c'est bien une archive.
           elif curl --fail --silent --show-error --location --connect-timeout 25 --max-time 900 \
-              --retry 12 --retry-delay 20 --retry-all-errors \
+              --retry 7 --retry-delay 20 --retry-all-errors \
               --user-agent "InducksButBetter-builder (+https://github.com/${{ github.repository }})" \
               --dump-header data/headers.new --output data/isv.new "$ISV_URL" && gzip -t data/isv.new; then
             mv data/isv.new data/isv.tgz
@@ -174,8 +174,17 @@ jobs:
           python scripts/check_db.py data/new.sqlite
           mv data/new.sqlite data/inducks.sqlite
 
+      # Pas d'export du tout : la dernière base connue, avec les tables que ce code attend.
+      - name: Mettre à niveau la dernière base
+        id: upgrade
+        if: steps.isv.outcome == 'failure'
+        run: |
+          test -f data/inducks.sqlite || { echo "::error::Aucune base disponible (ni neuve, ni en cache)"; exit 1; }
+          echo "::warning::inducks.org injoignable : la dernière base valide est republiée."
+          python scripts/build_db.py --upgrade data/inducks.sqlite
+
       - name: Mettre la base en cache
-        if: steps.build.outcome == 'success'
+        if: steps.build.outcome == 'success' || steps.upgrade.outcome == 'success'
         uses: actions/cache/save@v4
         with:
           path: data/inducks.sqlite
@@ -183,10 +192,6 @@ jobs:
 
       - name: Vérifier la base publiée
         run: |
-          test -f data/inducks.sqlite || { echo "::error::Aucune base disponible (ni neuve, ni en cache)"; exit 1; }
-          if [ "${{ steps.isv.outcome }}" = "failure" ]; then
-            echo "::warning::inducks.org injoignable : la dernière base valide est republiée."
-          fi
           python scripts/check_db.py data/inducks.sqlite
 
       # Photos d'auteurs (Wikidata → Wikimedia Commons). Si Wikidata ne répond pas, la copie

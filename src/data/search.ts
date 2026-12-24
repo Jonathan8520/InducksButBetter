@@ -25,6 +25,7 @@ export interface SearchFilters {
   to?: string;
   characters?: string[];
   creators?: PersonFilter[];
+  /** Un code de pays, ou plusieurs séparés par des virgules : publiée dans tous (ou dans aucun). */
   publishedIn?: string;
   notPublishedIn?: string;
   pagesMin?: number;
@@ -41,6 +42,9 @@ export interface SearchPage {
 }
 
 const COUNT_CAP = 20000;
+const NEVER_IN = "NOT EXISTS (SELECT 1 FROM story_country x WHERE x.countrycode = ? AND x.sid = s.sid)";
+
+export const countryList = (codes: string | undefined): string[] => (codes ?? "").split(",").filter(Boolean);
 
 function build(f: SearchFilters) {
   const ctes: string[] = [];
@@ -78,11 +82,11 @@ function build(f: SearchFilters) {
     sources.push(`c_person${i}`);
   });
 
-  if (f.publishedIn) {
-    ctes.push("c_country AS (SELECT sid FROM story_country WHERE countrycode = ?)");
-    params.push(f.publishedIn);
-    sources.push("c_country");
-  }
+  countryList(f.publishedIn).forEach((code, i) => {
+    ctes.push(`c_country${i} AS (SELECT sid FROM story_country WHERE countrycode = ?)`);
+    params.push(code);
+    sources.push(`c_country${i}`);
+  });
 
   if (f.owned === "only" && f.ownedSids) {
     ctes.push("c_owned AS (SELECT value AS sid FROM json_each(?))");
@@ -116,9 +120,9 @@ function build(f: SearchFilters) {
     where.push("s.pages <= ?");
     whereParams.push(f.pagesMax);
   }
-  if (f.notPublishedIn) {
-    where.push("NOT EXISTS (SELECT 1 FROM story_country x WHERE x.countrycode = ? AND x.sid = s.sid)");
-    whereParams.push(f.notPublishedIn);
+  for (const code of countryList(f.notPublishedIn)) {
+    where.push(NEVER_IN);
+    whereParams.push(code);
   }
   if (f.owned === "missing" && f.ownedSids) {
     where.push("s.sid NOT IN (SELECT value FROM json_each(?))");
@@ -163,6 +167,30 @@ export function hasCriteria(f: SearchFilters): boolean {
       f.pagesMax ||
       f.owned,
   );
+}
+
+/** Parmi ces histoires, celles qui respectent pays, type et pages. Rien à lire si rien n'est demandé. */
+export async function keepMatching(sids: number[], f: Pick<SearchFilters, "kinds" | "publishedIn" | "notPublishedIn" | "pagesMin" | "pagesMax">): Promise<number[]> {
+  const where: string[] = [];
+  const params: Param[] = [];
+  for (const code of countryList(f.publishedIn)) {
+    where.push(NEVER_IN.replace("NOT ", ""));
+    params.push(code);
+  }
+  for (const code of countryList(f.notPublishedIn)) {
+    where.push(NEVER_IN);
+    params.push(code);
+  }
+  if (f.pagesMin) where.push("s.pages >= ?") && params.push(f.pagesMin);
+  if (f.pagesMax) where.push("s.pages <= ?") && params.push(f.pagesMax);
+  if (f.kinds?.length === 1) where.push("s.kind = ?") && params.push(f.kinds[0]);
+  if (!where.length || !sids.length) return sids;
+  const ok = await rows<{ sid: number }>(
+    `SELECT s.sid FROM story_search s WHERE s.sid IN (${sids.map(() => "?").join(", ")}) AND ${where.join(" AND ")}`,
+    [...sids, ...params],
+  );
+  const kept = new Set(ok.map((x) => x.sid));
+  return sids.filter((sid) => kept.has(sid));
 }
 
 export async function searchStories(f: SearchFilters, offset: number, limit: number): Promise<SearchPage> {

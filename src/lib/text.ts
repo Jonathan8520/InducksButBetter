@@ -7,6 +7,12 @@ export function norm(text: string): string {
     .replace(/ß/g, "ss");
 }
 
+/** Clé d'un nom : sans accents ni ponctuation (« Prof. Pardal », « Tic & Tac »). Voir `namekey()` dans scripts/build_db.py. */
+export const nameKey = (name: string) =>
+  norm(name)
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+
 /** Code d'histoire compacté : minuscules, sans espaces (colonne story_code.code). */
 export const packCode = (code: string) => code.toLowerCase().replace(/\s+/g, "");
 

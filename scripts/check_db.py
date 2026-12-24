@@ -117,8 +117,10 @@ def main() -> int:
     check("recherche plein texte", hits > 0, f"{hits} résultats")
     hits = db.execute("SELECT COUNT(*) FROM fts_person WHERE fts_person MATCH '\"rosa\"'").fetchone()[0]
     check("recherche d'auteur (trigrammes)", hits > 0, f"{hits} résultats")
-    row = one("SELECT code FROM name_index WHERE norm = 'geo trouvetou' AND kind = 'c' ORDER BY stories DESC")
-    check("nom exact d'un personnage", bool(row) and row[0] == "GY", str(row))
+    for name, code in (("geo trouvetou", "GY"), ("prof pardal", "GY"), ("riri", "HDL"), ("fifi", "HDL"),
+                       ("june", "AMJ"), ("tic et tac", "CD"), ("horace", "HH"), ("blanche neige", "SW")):
+        row = one(f"SELECT code FROM name_index WHERE norm = '{name}' AND kind = 'c' ORDER BY stories DESC")
+        check(f"nom d'un personnage : {name}", bool(row) and row[0] == code, str(row))
     row = one("SELECT code FROM name_index WHERE norm = 'barks' AND kind = 'p' ORDER BY stories DESC")
     check("nom de famille d'un auteur", bool(row) and row[0] == "CB", str(row))
     # Classement par rôle, comparé au même compte refait à la main.

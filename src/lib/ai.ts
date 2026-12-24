@@ -7,39 +7,11 @@
  * propre clé (Groq, OpenRouter, Mistral, Gemini) : elle reste dans son navigateur et n'est
  * envoyée qu'au fournisseur choisi.
  */
-import { buildMessages, MAX_TOKENS, type AskRequest, type ChatMessage } from "../../functions/_lib/askPrompt";
+import { buildMessages, MAX_TOKENS, type AskRequest, type AskTask, type ChatMessage } from "../../functions/_lib/askPrompt";
+import { extractJson, extractSql, isReadOnly } from "../../functions/_lib/answer";
 import { settings, type AiProvider } from "./store";
 
-export function extractSql(text: string): string | null {
-  const block = text.match(/```(?:sql|sqlite)?\s*([\s\S]*?)```/i);
-  let sql = (block ? block[1] : text).trim();
-  const start = sql.search(/\b(WITH|SELECT)\b/i);
-  if (start === -1) return null;
-  sql = sql.slice(start).trim().replace(/;+\s*$/, "");
-  // Une seule instruction : on s'arrête au premier point-virgule hors chaîne.
-  const semi = sql.indexOf(";");
-  if (semi !== -1) sql = sql.slice(0, semi);
-  return sql;
-}
-
-export function isReadOnly(sql: string): boolean {
-  const s = sql.replace(/'(?:[^']|'')*'/g, "''").toUpperCase();
-  if (!/^\s*(WITH|SELECT)\b/.test(s)) return false;
-  return !/\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|ATTACH|DETACH|PRAGMA|VACUUM|REPLACE)\b/.test(s);
-}
-
-/** Premier objet JSON d'une réponse (les modèles l'entourent parfois de texte ou de ```). */
-export function extractJson(text: string): Record<string, unknown> | null {
-  const start = text.indexOf("{");
-  const end = text.lastIndexOf("}");
-  if (start === -1 || end <= start) return null;
-  try {
-    const value: unknown = JSON.parse(text.slice(start, end + 1));
-    return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
-  } catch {
-    return null;
-  }
-}
+export { extractJson, extractSql, isReadOnly };
 
 interface ProviderDef {
   url: string;
@@ -117,6 +89,27 @@ export interface AskResult {
 /** Vrai si le visiteur a coupé l'assistant dans les réglages. */
 export const aiOff = () => settings.get().aiProvider === "off";
 
+/**
+ * Patience par service (ms). Les titres devinés et la relecture ne font qu'améliorer la réponse :
+ * on les attend moins longtemps.
+ */
+const PATIENCE_MS: Record<AskTask, number> = { plan: 18_000, recall: 10_000, pick: 10_000, sql: 32_000 };
+
+/** Un appel qui s'arrête quand le visiteur s'en va, ou quand le service reste muet. */
+async function within<T>(ms: number, signal: AbortSignal | undefined, call: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const control = new AbortController();
+  const stop = () => control.abort(signal?.reason);
+  if (signal?.aborted) stop();
+  signal?.addEventListener("abort", stop, { once: true });
+  const timer = setTimeout(() => control.abort(new DOMException("no answer in time", "TimeoutError")), ms);
+  try {
+    return await call(control.signal);
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", stop);
+  }
+}
+
 /** Lance une tâche de l'assistant. Lève une erreur si aucun service ne répond. */
 export async function ask(req: AskRequest, signal?: AbortSignal): Promise<AskResult> {
   const messages = buildMessages(req);
@@ -127,16 +120,17 @@ export async function ask(req: AskRequest, signal?: AbortSignal): Promise<AskRes
   if (aiProvider === "off") throw new Error("off");
   if (aiProvider !== "auto" && aiKey) {
     const p = PROVIDERS[aiProvider];
-    return { text: await openAiCall(p.url, p.headers(aiKey), aiModel || p.model, messages, room, signal), provider: aiProvider };
+    const text = await within(2 * PATIENCE_MS[req.task], signal, (s) => openAiCall(p.url, p.headers(aiKey), aiModel || p.model, messages, room, s));
+    return { text, provider: aiProvider };
   }
   const errors: string[] = [];
   for (const [name, fn] of [
-    ["workers-ai", () => viaSite(req, signal)],
+    ["workers-ai", (s: AbortSignal) => viaSite(req, s)],
     // Service public sans clé, en dernier recours (100 réponses par jour et par réseau).
-    ["pollinations", () => openAiCall("https://text.pollinations.ai/openai", {}, "openai", messages, room, signal)],
+    ["pollinations", (s: AbortSignal) => openAiCall("https://text.pollinations.ai/openai", {}, "openai", messages, room, s)],
   ] as const) {
     try {
-      return { text: await fn(), provider: name };
+      return { text: await within(PATIENCE_MS[req.task], signal, fn), provider: name };
     } catch (err) {
       if (signal?.aborted) throw err;
       errors.push(`${name}: ${err instanceof Error ? err.message : String(err)}`);

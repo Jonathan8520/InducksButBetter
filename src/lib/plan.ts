@@ -16,14 +16,22 @@ export interface Plan {
   types: string[];
   from: number | null;
   to: number | null;
-  in: string | null;
-  notIn: string | null;
+  in: string[];
+  notIn: string[];
   pagesMin: number | null;
   pagesMax: number | null;
   sort: SortKey | null;
   publication: string | null;
   number: string | null;
+  /** Ce que la fiche demande et que la recherche ne sait pas suivre : dit au visiteur. */
+  dropped: string[];
 }
+
+const MAX_CHARACTERS = 8;
+const MAX_CREATORS = 5;
+const MAX_COUNTRIES = 4;
+/** La base écrit « uk » pour le Royaume-Uni ; les modèles hésitent entre plusieurs codes. */
+const COUNTRY_ALIAS: Record<string, string> = { gb: "uk", en: "uk", usa: "us" };
 
 /** « Histoires » comprend les strips de journaux ; « strips » ne veut dire qu'eux. */
 const KIND_CODES: Record<string, string[]> = {
@@ -55,35 +63,45 @@ export function readPlan(raw: Record<string, unknown>): Plan {
     const n = typeof v === "number" ? v : typeof v === "string" ? Number(v) : NaN;
     return Number.isInteger(n) && n >= min && n <= max ? n : null;
   };
-  const country = (v: unknown) => {
-    const c = text(v)?.toLowerCase() ?? "";
-    const code = c === "uk" ? "gb" : c;
-    return /^[a-z]{2}$/.test(code) ? code : null;
+  const dropped: string[] = [];
+  /** « fr », ["fr","it"] ou « fr, it ». Ce qui n'est pas un code est signalé, pas oublié. */
+  const countries = (v: unknown) => {
+    const codes: string[] = [];
+    for (const item of strings(v, 12).flatMap((x) => x.split(/[,;/|]+/)).map((x) => x.trim()).filter(Boolean)) {
+      const c = item.toLowerCase();
+      const code = COUNTRY_ALIAS[c] ?? c;
+      if (!/^[a-z]{2}$/.test(code) || codes.length >= MAX_COUNTRIES) dropped.push(item);
+      else if (!codes.includes(code)) codes.push(code);
+    }
+    return codes;
   };
-  const creators: Plan["creators"] = list(raw.creators)
+  const characters = strings(raw.characters, 20);
+  const allCreators: Plan["creators"] = list(raw.creators)
     .map((c) => (typeof c === "string" ? { name: c, role: "any" } : (c as { name?: unknown; role?: unknown } | null)))
     .filter((c): c is { name: string; role?: unknown } => !!c && typeof c.name === "string" && !!c.name.trim())
-    .slice(0, 4)
+    .slice(0, 20)
     .map((c) => ({ name: c.name.trim().slice(0, 80), role: c.role === "write" || c.role === "draw" ? c.role : "any" }));
+  dropped.push(...characters.slice(MAX_CHARACTERS), ...allCreators.slice(MAX_CREATORS).map((c) => c.name));
   let from = int(raw.from, 1900, 2100);
   let to = int(raw.to, 1900, 2100);
   if (from && to && from > to) [from, to] = [to, from];
   return {
     kind: raw.kind === "issue" || raw.kind === "stats" ? raw.kind : "stories",
-    characters: strings(raw.characters, 5),
-    creators,
+    characters: characters.slice(0, MAX_CHARACTERS),
+    creators: allCreators.slice(0, MAX_CREATORS),
     title: text(raw.title),
     plot: [...strings(raw.plot, 10), ...strings(raw.plot_fr, 10)],
     types: [...new Set(strings(raw.types, 7).flatMap((x) => KIND_CODES[x.toLowerCase()] ?? []))],
     from,
     to,
-    in: country(raw.in),
-    notIn: country(raw.not_in),
+    in: countries(raw.in),
+    notIn: countries(raw.not_in),
     pagesMin: int(raw.min_pages, 1, 999),
     pagesMax: int(raw.max_pages, 1, 999),
     sort: SORTS[String(raw.sort ?? "")] ?? null,
     publication: text(raw.publication),
     number: text(raw.number),
+    dropped,
   };
 }
 
@@ -139,7 +157,11 @@ const tidy = (list: string[]) => [...new Set(list.flatMap((w) => norm(w).split(/
  */
 export function plotWords(plan: Plan, q: string, names: string[] = []): string[] {
   const cast = new Set(tidy([...names, ...plan.characters]));
-  return [...new Set([...tidy(plan.plot), ...tidy([q]).filter((w) => w.length >= 4)])].filter((w) => !cast.has(w)).slice(0, 22);
+  // « egg » et « eggs » lisent la même liste : un seul des deux. Chaque mot coûte une lecture.
+  const stems = new Set<string>();
+  return [...tidy(plan.plot), ...tidy([q]).filter((w) => w.length >= 4)]
+    .filter((w) => !cast.has(w) && !stems.has(stem(w)) && stems.add(stem(w)))
+    .slice(0, 18);
 }
 
 /** Radical simple : « eggs » trouve « egg », « mining » trouve « mine ». */

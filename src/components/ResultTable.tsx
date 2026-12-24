@@ -1,4 +1,5 @@
 import { Link } from "react-router-dom";
+import { useTranslation } from "react-i18next";
 import type { QueryResult } from "../db/client";
 import { routes } from "../lib/routes";
 import { formatNumber } from "../lib/format";
@@ -65,10 +66,21 @@ export function ResultTable({ result, friendly = false }: { result: QueryResult;
 
 const CODES = ["storycode", "issuecode", "publicationcode", "personcode", "charactercode"];
 
+/** Titre d'une colonne : dans la langue du site quand on sait de quoi elle parle. */
+const GROUPS: Record<string, string> = {
+  personcode: "people", charactercode: "characters", publicationcode: "publications", issuecode: "issues", storycode: "stories",
+  stories: "stories", issues: "issues", publications: "publications", characters: "characters",
+};
+
 function FriendlyTable({ result }: { result: QueryResult }) {
+  const { t } = useTranslation();
   const shown = result.columns.filter((c) => !CODES.includes(c));
   const columns = shown.length ? shown : result.columns;
   const name = columns.find((c) => result.rows.some((r) => typeof r[c] === "string"));
+  const heading = (c: string) => {
+    const group = GROUPS[c === name ? (CODES.find((x) => result.columns.includes(x)) ?? c) : c];
+    return group ? t(`palette.groups.${group}`) : c.replace(/_/g, " ");
+  };
   // Une seule valeur : la réponse, en grand.
   if (result.rows.length === 1 && columns.length === 1) return <p className="ask-figure">{pretty(result.rows[0][columns[0]])}</p>;
   return (
@@ -78,7 +90,7 @@ function FriendlyTable({ result }: { result: QueryResult }) {
           <tr>
             {columns.map((c) => (
               <th key={c} className={c === name ? undefined : "num"}>
-                {c.replace(/_/g, " ")}
+                {heading(c)}
               </th>
             ))}
           </tr>

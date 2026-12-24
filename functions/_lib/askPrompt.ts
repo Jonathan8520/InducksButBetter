@@ -32,9 +32,6 @@ export interface AskRequest {
   error?: string;
 }
 
-/** À changer quand une consigne change : les réponses gardées en cache portent ce numéro. */
-export const PROMPT_VERSION = 4;
-
 const PLAN = `You turn a question about Disney comics (ducks, mice) into a JSON object of search criteria for the I.N.D.U.C.K.S. database. The question can be in any language. Reply with the JSON object only.
 
 Fields (leave out every field the question does not call for):
@@ -46,15 +43,16 @@ Fields (leave out every field the question does not call for):
 "plot_fr": the same words in French
 "types": any of "story", "cover", "strip", "illustration", "article", "game", "text"
 "from", "to": first and last year of first publication
-"in": country code where the story was published; "not_in": country code where it was never published (fr, it, us, de, nl, dk, no, se, fi, br, es, gb, gr, pl...)
+"in": country code where the story was published; "not_in": country code where it was never published (fr, it, us, uk, de, nl, dk, no, se, fi, br, es, gr, pl...); a list when there are several: ["fr","it"]
 "min_pages", "max_pages"
 "sort": "oldest" (also for a first appearance) | "newest" | "most_printed" (famous, classic, best known) | "longest"
-"publication", "number": with kind "issue"
+"publication", "number": with kind "issue"; the number can be missing ("the latest issue of ...", "the 1985 issues of ...")
 
 Examples:
 "histoires de Marco Rota inédites en Norvège" -> {"creators":[{"name":"Marco Rota","role":"any"}],"types":["story"],"not_in":"no"}
 "first appearance of Gladstone Gander" -> {"characters":["Gladstone Gander"],"sort":"oldest"}
 "Micky Maus 12 von 1965" -> {"kind":"issue","publication":"Micky Maus","number":"12","from":1965,"to":1965}
+"le dernier numéro de Mickey Parade" -> {"kind":"issue","publication":"Mickey Parade","sort":"newest"}
 "storie lunghe disegnate da Massimo De Vita negli anni 80 con Macchia Nera" -> {"characters":["Macchia Nera"],"creators":[{"name":"Massimo De Vita","role":"draw"}],"from":1980,"to":1989,"sort":"longest"}
 "the one where Scrooge and Glomgold race for an Inca treasure on top of a mountain" -> {"characters":["Scrooge","Glomgold"],"plot":["inca","treasure","temple","andes","contest"],"plot_fr":["inca","trésor","temple","andes","concours"]}
 "quel pays publie le plus Dingo ?" -> {"kind":"stats","characters":["Dingo"]}`;
@@ -70,7 +68,7 @@ Rules:
 - Reply with the SQL only, inside one \`\`\`sql block. No explanation.
 - Read-only: a single SELECT (WITH allowed). Always end with LIMIT (<= 200) unless the query aggregates to few rows.
 - Use the codes given after the question. For any other name, find the code with: SELECT key FROM fts_person WHERE fts_person MATCH '"don rosa"' (lower-case, no accents); fts_character works the same way and covers names in every language.
-- Countries are lower-case ISO codes (fr, it, us, de, nl, dk, no, se, fi, br, es…).
+- Countries are lower-case ISO codes (fr, it, us, de, nl, dk, no, se, fi, br, es…), except uk for the United Kingdom.
 - Prefer the clustered tables: person_story for stories of a creator, character_story for stories of a character, story_country for countries, story_pub for printings, toc for issue contents.
 - Top lists are precomputed: read them, never recount. Who drew most stories with character DU: SELECT p.name, t.other AS personcode, t.total FROM character_top t JOIN person_label p ON p.code = t.other WHERE t.code = 'DU' AND t.kind = 'artist' ORDER BY t.rank LIMIT 20. Who wrote most: kind 'writer'. Characters seen most with DU: kind 'co', joined on character_label. Characters most used by person PM: person_top, kind 'character', joined on character_label c ON c.code = t.other AND c.lang = ''. People who worked most with PM: person_top, kind 'co', joined on person_label.
 - How many stories person PM drew: SELECT COUNT(*) AS stories FROM person_story WHERE code = 'PM' AND roles LIKE '%a%' AND kind IN ('n', 'k'). Wrote: roles LIKE '%w%'. "Stories" means kind n and k; covers are kind c.
@@ -126,4 +124,4 @@ export function buildMessages(req: AskRequest): ChatMessage[] | null {
   return null;
 }
 
-export const MAX_TOKENS: Record<AskTask, number> = { plan: 260, recall: 70, pick: 40, sql: 600 };
+export const MAX_TOKENS: Record<AskTask, number> = { plan: 500, recall: 70, pick: 40, sql: 600 };

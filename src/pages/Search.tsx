@@ -18,7 +18,7 @@ import { characterNames, personNames } from "../data/names";
 import { storyCards } from "../data/stories";
 import { collection } from "../lib/collection";
 import { formatNumber } from "../lib/format";
-import { countryName, KINDS, kindLabel } from "../lib/inducks";
+import { countryName, countryNames, KINDS, kindLabel } from "../lib/inducks";
 import { ui } from "../lib/ui";
 import { routes } from "../lib/routes";
 
@@ -198,6 +198,7 @@ function Filters({ params, set }: { params: Params; set: (patch: Record<string, 
         <Field label={t("search.publishedIn")}>
           <Select value={params.get("in") ?? ""} onChange={(e) => set({ in: e.target.value || null })}>
             <option value="">{t("search.anyCountry")}</option>
+            {params.get("in")?.includes(",") && <option value={params.get("in")!}>{countryNames(params.get("in")!)}</option>}
             {countryOptions.map((c) => (
               <option key={c.code} value={c.code}>
                 {c.name}
@@ -208,6 +209,7 @@ function Filters({ params, set }: { params: Params; set: (patch: Record<string, 
         <Field label={t("search.notPublishedIn")} hint={t("search.notPublishedInHint")}>
           <Select value={params.get("notin") ?? ""} onChange={(e) => set({ notin: e.target.value || null })}>
             <option value="">{t("search.noCountry")}</option>
+            {params.get("notin")?.includes(",") && <option value={params.get("notin")!}>{countryNames(params.get("notin")!)}</option>}
             {countryOptions.map((c) => (
               <option key={c.code} value={c.code}>
                 {c.name}
@@ -282,9 +284,9 @@ function ActiveChips({ params, set, f }: { params: Params; set: (patch: Record<s
       remove: () => set({ pmin: null, pmax: null }),
     });
   if (f.publishedIn)
-    chips.push({ key: "in", label: t("search.inChip", { c: countryName(f.publishedIn) }), remove: () => set({ in: null }) });
+    chips.push({ key: "in", label: t("search.inChip", { c: countryNames(f.publishedIn) }), remove: () => set({ in: null }) });
   if (f.notPublishedIn)
-    chips.push({ key: "notin", label: t("search.notinChip", { c: countryName(f.notPublishedIn) }), remove: () => set({ notin: null }) });
+    chips.push({ key: "notin", label: t("search.notinChip", { c: countryNames(f.notPublishedIn) }), remove: () => set({ notin: null }) });
   if (f.owned)
     chips.push({ key: "owned", label: t(f.owned === "only" ? "search.ownedOnly" : "search.ownedMissing"), remove: () => set({ owned: null }) });
   if (f.inDescriptions)

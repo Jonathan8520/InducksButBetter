@@ -17,15 +17,15 @@ import { InducksText } from "../components/InducksText";
 import { ButtonLink } from "../components/ui/Button";
 import { Cover } from "../components/ui/Media";
 import { Empty, Spinner } from "../components/ui/States";
-import { answerQuestion, searchParams, sqlHints, type Answer, type Resolved, type Stage } from "../data/ask";
+import { answerOffline, answerQuestion, searchParams, sqlHints, type Answer, type Resolved, type Stage } from "../data/ask";
 import { askSql } from "../data/askSql";
 import { omniSearch } from "../data/omni";
 import { searchStories, hasCriteria, type SearchFilters } from "../data/search";
 import { storyCards, storyDetail } from "../data/stories";
 import { characterNames } from "../data/names";
 import { formatDate, formatNumber } from "../lib/format";
-import { countryName, kindLabel } from "../lib/inducks";
-import { norm } from "../lib/text";
+import { countryName, countryNames, kindLabel } from "../lib/inducks";
+import { nameKey, norm } from "../lib/text";
 import { routes } from "../lib/routes";
 
 /** Correspondance directe avec un nom ou un numéro : montrée tout de suite, sans assistant. */
@@ -39,6 +39,8 @@ async function direct(q: string) {
   for (const c of d.characters) if (norm(c.name) === nq) out.push({ to: routes.character(c.code), label: c.name, kind: "characters" });
   for (const p of d.publications) if (norm(p.title) === nq) out.push({ to: routes.publication(p.code), label: p.title, kind: "publications" });
   for (const s of d.series) if (norm(s.name) === nq) out.push({ to: routes.subseries(s.code), label: s.name, kind: "series" });
+  const [issue] = d.issues;
+  if (issue && nameKey(`${issue.publicationTitle} ${issue.number}`) === nameKey(q)) out.unshift({ to: routes.issue(issue.issuecode, issue.publicationcode), label: `${issue.publicationTitle} ${issue.number}`, kind: "issues" });
   return out.slice(0, 4);
 }
 
@@ -56,8 +58,8 @@ function Understood({ f, who }: { f: SearchFilters; who: Resolved }) {
   for (const c of who.characters) chips.push(local.data?.get(c.code) ?? c.name);
   if (f.from || f.to) chips.push(f.from === f.to ? String(f.from) : `${f.from ?? "…"}–${f.to ?? "…"}`);
   if (f.pagesMin || f.pagesMax) chips.push(t("search.pagesChip", { min: f.pagesMin ?? 1, max: f.pagesMax ?? "∞" }));
-  if (f.publishedIn) chips.push(t("search.inChip", { c: countryName(f.publishedIn) }));
-  if (f.notPublishedIn) chips.push(t("search.notinChip", { c: countryName(f.notPublishedIn) }));
+  if (f.publishedIn) chips.push(t("search.inChip", { c: countryNames(f.publishedIn) }));
+  if (f.notPublishedIn) chips.push(t("search.notinChip", { c: countryNames(f.notPublishedIn) }));
   if (f.sort && f.sort !== "pubs") chips.push(t(`search.sorts.${f.sort}`));
   if (!chips.length) return null;
   return (
@@ -68,9 +70,11 @@ function Understood({ f, who }: { f: SearchFilters; who: Resolved }) {
           <li key={c}>{c}</li>
         ))}
       </ul>
-      <Link className="understood__edit" to={routes.search(searchParams(f))}>
-        <SlidersHorizontal size={16} aria-hidden /> {t("ask.edit")}
-      </Link>
+      {hasCriteria(f) && (
+        <Link className="understood__edit" to={routes.search(searchParams(f))}>
+          <SlidersHorizontal size={16} aria-hidden /> {t("ask.edit")}
+        </Link>
+      )}
     </div>
   );
 }
@@ -132,16 +136,27 @@ function StatsAnswer({ q, who }: { q: string; who: Resolved }) {
     retry: false,
   });
   if (res.isPending) return <Thinking label={t("ask.counting")} />;
+  // De qui parle le tableau : un homonyme se voit tout de suite.
+  const about = (
+    <>
+      {(who.characters.length > 0 || who.creators.length > 0) && <Understood f={{}} who={who} />}
+      <Unknown names={who.unknown} />
+    </>
+  );
   const a = res.data;
   if (!a?.result?.rows.length) {
     return (
+      <>
+      {about}
       <Empty title={t("ask.noStats")} action={a && <ButtonLink to={`${routes.lab()}?sql=${encodeURIComponent(a.sql)}`}>{t("ask.openLab").replace(/^./, (c) => c.toUpperCase())}</ButtonLink>}>
         {t("ask.noStatsHint")}
       </Empty>
+      </>
     );
   }
   return (
     <div className="ask-stats">
+      {about}
       <ResultTable result={a.result} friendly />
       <p className="muted ask-stats__note">
         {t("ask.checkSql")}{" "}
@@ -165,9 +180,15 @@ function Result({ q, a }: { q: string; a: Answer }) {
   const { t } = useTranslation();
   if (a.type === "issues") {
     // Un seul numéro porte ce nom : autant l'ouvrir.
-    if (a.issues.length === 1) return <Navigate to={routes.issue(a.issues[0].issuecode, a.issues[0].publicationcode)} replace />;
-    if (!a.issues.length) return <Empty title={t("ask.noIssue", { what: `${a.publication} ${a.number}` })}>{t("ask.noIssueHint")}</Empty>;
+    if (a.sure) return <Navigate to={routes.issue(a.issues[0].issuecode, a.issues[0].publicationcode)} replace />;
+    if (!a.issues.length) return <Empty title={t("ask.noIssue", { what: a.what })}>{t("ask.noIssueHint")}</Empty>;
     return (
+      <>
+      {a.of && (
+        <p className="ask-verdict">
+          <Link to={routes.publication(a.of.code)}>{a.of.title}</Link>
+        </p>
+      )}
       <div className="ask-issues">
         {a.issues.map((i, n) => (
           <Link key={i.issuecode} to={routes.issue(i.issuecode, i.publicationcode)} className={n ? "ask-issue" : "ask-issue ask-issue--first"}>
@@ -181,6 +202,7 @@ function Result({ q, a }: { q: string; a: Answer }) {
           </Link>
         ))}
       </div>
+      </>
     );
   }
   if (a.type === "stats") return <StatsAnswer q={q} who={a.resolved} />;
@@ -188,19 +210,29 @@ function Result({ q, a }: { q: string; a: Answer }) {
     const [first, ...rest] = a.sids;
     return (
       <>
-        <p className="ask-verdict">{t(a.best ? "ask.found" : "ask.maybe")}</p>
-        <Unknown names={a.resolved.unknown} />
+        <div className="ask-head">
+          <p className="ask-verdict">{t(a.best ? "ask.found" : "ask.maybe")}</p>
+          <Understood f={a.resolved.filters} who={a.resolved} />
+          <Unknown names={a.resolved.unknown} />
+        </div>
         <BestStory sid={first} />
         {rest.length > 0 && (
           <section className="section">
             <h2>{t("ask.others")}</h2>
-            <StoryList sids={rest.slice(0, 11)} />
+            <StoryList sids={rest.slice(0, 5)} />
           </section>
         )}
       </>
     );
   }
-  if (!hasCriteria(a.filters)) return <PlainSearch q={q} />;
+  if (!hasCriteria(a.filters)) {
+    return (
+      <>
+        <Unknown names={a.resolved.unknown} />
+        <PlainSearch q={q} />
+      </>
+    );
+  }
   return (
     <>
       <div className="ask-head">
@@ -247,9 +279,16 @@ export default function Ask() {
   const quick = useQuery({ queryKey: ["ask-direct", q], queryFn: () => direct(q), staleTime: Infinity, enabled: !!q });
   const answer = useQuery({
     queryKey: ["ask", q, i18n.resolvedLanguage],
-    queryFn: ({ signal }) => {
+    queryFn: async ({ signal }) => {
       setStage("reading");
-      return answerQuestion(q, signal, setStage);
+      try {
+        return await answerQuestion(q, signal, setStage);
+      } catch (err) {
+        // Sans assistant, les noms et les numéros se reconnaissent quand même.
+        const known = signal.aborted ? null : await answerOffline(q);
+        if (!known) throw err;
+        return known;
+      }
     },
     enabled: !!q,
     staleTime: Infinity,
@@ -294,7 +333,10 @@ export default function Ask() {
       ) : answer.isError ? (
         <PlainSearch q={q} note={t("ask.offline")} />
       ) : (
-        <Result key={q} q={q} a={answer.data} />
+        <>
+          {answer.data.offline && <p className="ask-warning">{t("ask.offline")}</p>}
+          <Result key={q} q={q} a={answer.data} />
+        </>
       )}
     </Page>
   );

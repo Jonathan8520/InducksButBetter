@@ -25,6 +25,7 @@ Deux étapes :
 Usage :
     python scripts/build_db.py data/isv data/inducks.sqlite
     python scripts/build_db.py data/isv data/inducks.sqlite --staging /tmp/staging.sqlite
+    python scripts/build_db.py --upgrade data/inducks.sqlite
 """
 from __future__ import annotations
 
@@ -100,6 +101,12 @@ def norm(text):
         c for c in unicodedata.normalize("NFD", str(text).casefold())
         if not unicodedata.combining(c)
     )
+
+
+def namekey(text):
+    """Clé d'un nom : sans accents ni ponctuation (« Prof. Pardal », « Tic & Tac »).
+    La même transformation que nameKey() dans src/lib/text.ts."""
+    return " ".join("".join(c if c.isalnum() else " " for c in norm(text or "")).split())
 
 
 def lastword(text):
@@ -745,20 +752,6 @@ step("character_top", """
                                   ORDER BY CAST(total AS INTEGER) DESC) AS rn
         FROM s.inducks_statpersoncharacter
         WHERE charactercode IS NOT NULL AND personcode IS NOT NULL
-    ) WHERE rn <= 12""",
-    # Les totaux d'Inducks mêlent encreurs, scénaristes et couvertures : « qui a le plus dessiné
-    # Géo Trouvetou » y donnerait un studio d'encrage. Ici, un rôle à la fois, histoires et strips.
-    """
-    INSERT OR IGNORE INTO character_top
-    SELECT code, kind, rn, other, total FROM (
-        SELECT cs.code, CASE j.role WHEN 'a' THEN 'artist' ELSE 'writer' END AS kind,
-               j.personcode AS other, COUNT(DISTINCT cs.sid) AS total,
-               ROW_NUMBER() OVER (PARTITION BY cs.code, j.role
-                                  ORDER BY COUNT(DISTINCT cs.sid) DESC, j.personcode) AS rn
-        FROM character_story cs
-        JOIN story st ON st.sid = cs.sid AND st.kind IN ('n', 'k')
-        JOIN story_job j ON j.sid = cs.sid AND j.role IN ('a', 'w')
-        GROUP BY cs.code, j.role, j.personcode
     ) WHERE rn <= 12""")
 
 # --- Auteurs ------------------------------------------------------------------------------
@@ -1081,27 +1074,6 @@ step("publication_label", """
 
 
 # --- « Demander » -------------------------------------------------------------------------
-# Un nom exact, dans n'importe quelle langue, en une lecture (« Géo Trouvetou », « Barks »).
-# kind : c personnage, p auteur (nom entier, autres noms, et nom de famille seul).
-step("name_index", """
-    CREATE TABLE name_index (
-        norm TEXT, kind TEXT, code TEXT, name TEXT, stories INTEGER,
-        PRIMARY KEY (norm, kind, code)
-    ) WITHOUT ROWID""", """
-    INSERT OR IGNORE INTO name_index
-    SELECT norm(n.name), 'c', c.code, c.name, c.stories FROM character c JOIN (
-        SELECT code, name FROM character UNION SELECT code, name FROM character_name
-        UNION SELECT code, name FROM character_alias) n ON n.code = c.code
-    WHERE c.stories > 0 AND n.name IS NOT NULL""", """
-    INSERT OR IGNORE INTO name_index
-    SELECT norm(n.name), 'p', p.code, p.name, p.stories FROM person p JOIN (
-        SELECT code, name FROM person UNION SELECT code, name FROM person_alias
-        UNION SELECT code, birthname FROM person) n ON n.code = p.code
-    WHERE p.stories > 0 AND n.name IS NOT NULL""", """
-    INSERT OR IGNORE INTO name_index
-    SELECT lastword(norm(name)), 'p', code, name, stories FROM person
-    WHERE stories >= 20 AND length(lastword(norm(name))) >= 4""")
-
 # Retrouver une histoire d'après un souvenir : ce qu'il faut pour départager des candidates, en
 # une ligne, rangé par popularité. Les histoires dont on se souvient sont presque toujours
 # parmi les plus publiées : leurs lignes sont voisines, donc lues en quelques tranches.
@@ -1176,18 +1148,142 @@ NAME_FTS = [
 DROP_AFTER_FTS = ["story_text", "story_version", "story_ref", "story_url", "story_part"]
 
 
+# --- Tables dérivées ---------------------------------------------------------------------
+# Calculées à partir des seules tables publiées. Elles se refont donc aussi sur une base déjà
+# construite (--upgrade) : quand inducks.org refuse la connexion, une nouvelle version du site
+# peut sortir avec la dernière base connue.
+
+#: Noms que les lecteurs emploient et qu'Inducks n'a pas, ou donne à un homonyme obscur.
+USUAL_NAMES = {
+    "US": ["Scrooge", "Balthazar Picsou", "Picsou McPicsou", "Dagobert", "Gilito", "Patinhas", "Paperone"],
+    "GY": ["Gyro", "Professor Pardal", "Pardal", "Professeur Trouvetou", "Trouvetou", "Düsentrieb"],
+    "GL": ["Gontran", "Gladstone", "Gastone Paperone"],
+    "MDS": ["Gundel", "Maga Patalógika"],
+    "BB": ["Rapetou", "Rapetous", "Beagle Boys", "Panzerknacker", "Zware Jongens", "Golfos Apandadores"],
+    "FLG": ["Gripsou", "Famedoro"],
+    "PE": ["Hibulaire", "Pietro Gambadilegno", "Pata Negra", "João Bafo de Onça", "Bafo de Onça"],
+    "PB": ["Fantôme Noir", "Schwarzes Phantom"],
+    "HH": ["Horace"],
+    "HDL": ["Neveux de Donald", "Donald's nephews", "Donalds Neffen"],
+    "GD": ["Mamie Donald"],
+    "FE": ["Fethry"],
+    "LVD": ["Professor Ludwig von Drake", "Professor von Drake"],
+    "RKD": ["John Rockerduck", "Flairsou"],
+    "OH": ["Commissario Basettoni"],
+    "BW": ["Grand Méchant Loup", "Big Bad Wolf"],
+    "LW": ["Petit Loup"],
+    "CD": ["Chip and Dale", "A-Hörnchen und B-Hörnchen", "Tic Tac"],
+}
+#: Trios dont chaque prénom désigne le groupe (« Riri » : la fiche des trois neveux).
+TRIOS = ("HDL", "AMJ")
+TRIO_LANGS = ("fr", "en", "de", "it", "es", "es-mx", "nl", "pt", "da", "sv", "no", "fi")
+AND = {"and", "et", "und", "e", "y", "en", "og", "och", "ja"}
+
+
+def fill_name_index(db: sqlite3.Connection) -> None:
+    """Un nom, dans n'importe quelle langue, en une lecture (« Géo Trouvetou », « Barks »).
+    kind : c personnage, p auteur (nom entier, autres noms, et nom de famille seul)."""
+    db.execute("DROP TABLE IF EXISTS name_index")
+    db.execute("""CREATE TABLE name_index (
+        norm TEXT, kind TEXT, code TEXT, name TEXT, stories INTEGER,
+        PRIMARY KEY (norm, kind, code)) WITHOUT ROWID""")
+    for kind, table, names in (
+        ("c", "character", "SELECT code, name FROM character UNION SELECT code, name FROM character_name "
+                           "UNION SELECT code, name FROM character_alias"),
+        ("p", "person", "SELECT code, name FROM person UNION SELECT code, name FROM person_alias "
+                        "UNION SELECT code, birthname FROM person"),
+    ):
+        db.execute(f"""INSERT OR IGNORE INTO name_index
+            SELECT namekey(n.name), '{kind}', t.code, t.name, t.stories FROM {table} t JOIN ({names}) n ON n.code = t.code
+            WHERE t.stories > 0 AND namekey(n.name) <> ''""")
+    db.execute("""INSERT OR IGNORE INTO name_index
+        SELECT namekey(lastword(norm(name))), 'p', code, name, stories FROM person
+        WHERE stories >= 20 AND length(lastword(norm(name))) >= 4""")
+
+    # La fiche du duo Tic et Tac compte 0 histoire : elles sont rangées sous Chip et sous Dale.
+    count = {code: n for code, n in db.execute("SELECT code, stories FROM character")}
+    count["CD"] = min(count.get("Chip", 0), count.get("Dale", 0))
+    label = {code: name for code, name in db.execute("SELECT code, name FROM character")}
+
+    def add(code: str, text: str) -> None:
+        key = namekey(text)
+        if key and count.get(code):
+            db.execute("INSERT OR REPLACE INTO name_index VALUES (?, 'c', ?, ?, ?)", (key, code, label[code], count[code]))
+
+    for code, names in USUAL_NAMES.items():
+        for name in names:
+            add(code, name)
+    for code in (*TRIOS, "CD", "MF"):
+        for lang, name, preferred in db.execute(
+                "SELECT lang, name, preferred FROM character_name WHERE code = ?", (code,)).fetchall():
+            words = [w for w in namekey(name).split() if w not in AND]
+            add(code, name)
+            add(code, " ".join(words))
+            if code in TRIOS and preferred and lang in TRIO_LANGS and len(words) == 3:
+                for word in words:
+                    if len(word) >= 3:
+                        add(code, word)
+
+
+def fill_role_tops(db: sqlite3.Connection) -> None:
+    """Qui a le plus dessiné, ou écrit, chaque personnage. Les totaux d'Inducks mêlent encreurs,
+    scénaristes et couvertures : « qui a le plus dessiné Géo Trouvetou » y donnerait un studio
+    d'encrage. Ici, un rôle à la fois, histoires et strips."""
+    db.execute("DELETE FROM character_top WHERE kind IN ('artist', 'writer')")
+    db.execute("""
+    INSERT INTO character_top
+    SELECT code, kind, rn, other, total FROM (
+        SELECT cs.code, CASE j.role WHEN 'a' THEN 'artist' ELSE 'writer' END AS kind,
+               j.personcode AS other, COUNT(DISTINCT cs.sid) AS total,
+               ROW_NUMBER() OVER (PARTITION BY cs.code, j.role
+                                  ORDER BY COUNT(DISTINCT cs.sid) DESC, j.personcode) AS rn
+        FROM character_story cs
+        JOIN story st ON st.sid = cs.sid AND st.kind IN ('n', 'k')
+        JOIN story_job j ON j.sid = cs.sid AND j.role IN ('a', 'w')
+        GROUP BY cs.code, j.role, j.personcode
+    ) WHERE rn <= 12""")
+
+
+DERIVED = [("name_index", fill_name_index), ("character_top", fill_role_tops)]
+
+
+def prepare(db: sqlite3.Connection) -> None:
+    """Réglages et fonctions communs à la construction et à la mise à niveau."""
+    db.execute("PRAGMA journal_mode=OFF")
+    db.execute("PRAGMA synchronous=OFF")
+    db.execute("PRAGMA cache_size=-800000")
+    db.execute("PRAGMA temp_store=MEMORY")
+    for fn in (norm, pack, lastword, namekey):
+        db.create_function(fn.__name__, 1, fn, deterministic=True)
+
+
+def derive(db: sqlite3.Connection) -> None:
+    for name, fill in DERIVED:
+        t = time.time()
+        fill(db)
+        db.commit()
+        n = db.execute(f'SELECT COUNT(*) FROM "{name}"').fetchone()[0]
+        print(f"  ok {name:<24} {n:>10,} lignes  {time.time() - t:6.1f}s")
+
+
+def upgrade(path: str) -> None:
+    """Refait les tables dérivées d'une base existante, sans l'export d'Inducks."""
+    print(f"[upgrade] {path}")
+    db = sqlite3.connect(path)
+    prepare(db)
+    derive(db)
+    db.execute("ANALYZE")
+    db.commit()
+    db.execute("VACUUM")
+    db.close()
+
+
 def build_final(staging: str, out: str) -> dict:
     if os.path.exists(out):
         os.remove(out)
     db = sqlite3.connect(out)
     db.execute("PRAGMA page_size=4096")
-    db.execute("PRAGMA journal_mode=OFF")
-    db.execute("PRAGMA synchronous=OFF")
-    db.execute("PRAGMA cache_size=-800000")
-    db.execute("PRAGMA temp_store=MEMORY")
-    db.create_function("norm", 1, norm, deterministic=True)
-    db.create_function("pack", 1, pack, deterministic=True)
-    db.create_function("lastword", 1, lastword, deterministic=True)
+    prepare(db)
     db.execute(f"ATTACH DATABASE '{staging}' AS s")
 
     t0 = time.time()
@@ -1233,6 +1329,9 @@ def build_final(staging: str, out: str) -> dict:
     db.commit()
     db.execute("DETACH DATABASE s")
 
+    print("\n[final] tables dérivées")
+    derive(db)
+
     # Métadonnées : date du dump, comptes, utilisées par l'accueil.
     q = lambda sql: db.execute(sql).fetchone()[0]
     stats = {
@@ -1264,13 +1363,20 @@ def build_final(staging: str, out: str) -> dict:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("isv_dir")
-    ap.add_argument("out_db")
+    ap.add_argument("isv_dir", nargs="?")
+    ap.add_argument("out_db", nargs="?")
+    ap.add_argument("--upgrade", metavar="BASE", default=None,
+                    help="refaire seulement les tables dérivées d'une base existante")
     ap.add_argument("--staging", default=None, help="chemin de la base de travail")
     ap.add_argument("--reuse-staging", action="store_true",
                     help="réutiliser une base de travail existante")
     ap.add_argument("--dump-date", default=None, help="date du dump Inducks (AAAA-MM-JJ)")
     args = ap.parse_args()
+    if args.upgrade:
+        upgrade(args.upgrade)
+        return 0
+    if not (args.isv_dir and args.out_db):
+        ap.error("isv_dir et out_db sont nécessaires (ou --upgrade)")
 
     staging = args.staging or os.path.join(os.path.dirname(os.path.abspath(args.out_db)),
                                            "staging.sqlite")

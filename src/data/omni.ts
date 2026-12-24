@@ -4,7 +4,8 @@
  */
 import { one, placeholders, rows } from "../db/client";
 import { dataLanguages } from "../lib/inducks";
-import { ftsTrigram, ftsWords, norm, packCode } from "../lib/text";
+import { homeCountry } from "../lib/homeCountry";
+import { ftsTrigram, ftsWords, nameKey, norm, packCode } from "../lib/text";
 import { storyCards, type StoryCard } from "./stories";
 
 export interface OmniResults {
@@ -108,54 +109,74 @@ async function series(q: string) {
  * La publication est cherchée par code puis par titre ; le numéro par l'index
  * (publication, numéro).
  */
-async function issues(q: string) {
+export async function issues(q: string) {
   const m = q.trim().match(/^(.+?)[\s#nº°.]*(\d[\w\-./]*)$/i);
   return m && m[1].trim() ? issuesByName(m[1].trim(), m[2]) : [];
 }
 
 export type IssueHit = OmniResults["issues"][number];
 
-/** Un numéro d'après le nom (ou le code) de sa publication ; l'année départage les homonymes. */
-export async function issuesByName(pubPart: string, number: string, year?: number | null): Promise<IssueHit[]> {
-  let pubs: string[] = [];
-  if (pubPart.includes("/")) {
-    pubs = [pubPart];
-  } else if (/^[A-Za-z0-9]{1,6}$/.test(pubPart)) {
-    // Code court sans pays : on essaie le pays de l'interface d'abord, puis tous.
-    const r = await rows<{ code: string }>(
-      `SELECT code FROM publication WHERE code LIKE ? ORDER BY issues DESC LIMIT 6`,
-      [`%/${pubPart}`],
-    );
-    pubs = r.map((x) => x.code).filter((c) => c.split("/")[1]?.toLowerCase() === pubPart.toLowerCase());
-  }
-  const match = ftsTrigram(pubPart);
-  if (match && pubs.length < 3) {
-    const r = await rows<{ code: string }>(
-      `SELECT code FROM publication_label WHERE code IN
-         (SELECT key FROM fts_publication WHERE fts_publication MATCH ? LIMIT 100)
-       ORDER BY issues DESC LIMIT 4`,
-      [match],
-    );
-    pubs.push(...r.map((x) => x.code).filter((c) => !pubs.includes(c)));
-  }
+export interface PublicationHit {
+  code: string;
+  title: string;
+  issues: number;
+}
+
+/**
+ * Les publications d'un nom ou d'un code (« Picsou Magazine », « PM », « fr/PM »), la plus
+ * probable d'abord : titre exact, puis pays du visiteur, puis nombre de numéros. Le tri se fait
+ * ici sur toute la liste : 353 publications contiennent « Donald Duck », et en couper la moitié
+ * avant de trier perdait les plus grandes.
+ */
+export async function publicationsByName(name: string, limit = 12): Promise<PublicationHit[]> {
+  const COLUMNS = "SELECT code, title, issues FROM publication_label";
+  if (/^[a-z]{2}\/\S+$/i.test(name)) return rows<PublicationHit>(`${COLUMNS} WHERE code = ? COLLATE NOCASE`, [name]);
+  const short = /^[A-Za-z0-9]{1,6}$/.test(name);
+  const match = ftsTrigram(name);
+  const [byCode, byTitle] = await Promise.all([
+    short ? rows<PublicationHit>(`${COLUMNS} WHERE code LIKE ? LIMIT 40`, [`%/${name}`]) : ([] as PublicationHit[]),
+    match ? rows<PublicationHit>(`${COLUMNS} WHERE code IN (SELECT key FROM fts_publication WHERE fts_publication MATCH ?)`, [match]) : ([] as PublicationHit[]),
+  ]);
+  const want = nameKey(name);
+  const home = `${homeCountry()}/`;
+  const rank = (p: PublicationHit) => {
+    const title = nameKey(p.title ?? "");
+    return (title === want || byCode.includes(p) ? 0 : title.startsWith(want) ? 2 : 4) + (p.code.startsWith(home) ? 0 : 1);
+  };
+  return [...byCode, ...byTitle.filter((p) => !byCode.some((c) => c.code === p.code))]
+    .sort((a, b) => rank(a) - rank(b) || b.issues - a.issues)
+    .slice(0, limit);
+}
+
+const ISSUE = `SELECT i.issuecode, i.publicationcode, i.number, i.title, i.date, i.img, p.title AS publicationTitle
+     FROM issue i JOIN publication_label p ON p.code = i.publicationcode`;
+
+/**
+ * Un numéro d'après le nom (ou le code) de sa publication. Avec une année, « 12 de 1965 »
+ * trouve aussi « 1965-12 », et un numéro 12 d'une autre année ne passe que faute de mieux.
+ */
+export async function issuesByName(name: string, number: string, year?: number | null): Promise<IssueHit[]> {
+  const pubs = await publicationsByName(name);
   if (!pubs.length) return [];
-  const [lang] = dataLanguages();
-  const preferred = pubs.sort((a, b) => Number(b.startsWith(lang + "/")) - Number(a.startsWith(lang + "/")));
-  const found = await rows<OmniResults["issues"][number]>(
-    `SELECT i.issuecode, i.publicationcode, i.number, i.title, i.date, i.img, p.title AS publicationTitle
-     FROM issue i JOIN publication_label p ON p.code = i.publicationcode
-     WHERE i.publicationcode IN (${placeholders(preferred.length)}) AND i.number = ?
-     LIMIT 5`,
-    [...preferred.slice(0, 6), number],
+  const numbers = year && /^\d{1,3}$/.test(number) ? [number, `${year}-${number.padStart(2, "0")}`, `${year}-${number}`] : [number];
+  const found = await rows<IssueHit>(
+    `${ISSUE} WHERE i.publicationcode IN (${placeholders(pubs.length)}) AND i.number IN (${placeholders(numbers.length)}) LIMIT 60`,
+    [...pubs.map((p) => p.code), ...numbers],
   );
-  // Titre exact d'abord (« Micky Maus 1 » avant « Micky Maus Comics 1 »), puis l'ordre de
-  // préférence (pays de l'interface, publications les plus longues).
-  const want = norm(pubPart);
-  const rank = (x: IssueHit) =>
-    (year && x.date?.startsWith(String(year)) ? 0 : 200) +
-    (norm(x.publicationTitle ?? "") === want ? 0 : 100) +
-    preferred.indexOf(x.publicationcode);
-  return found.sort((a, b) => rank(a) - rank(b));
+  const place = (x: IssueHit) => pubs.findIndex((p) => p.code === x.publicationcode);
+  found.sort((a, b) => place(a) - place(b));
+  const sameYear = year ? found.filter((x) => issueYear(x) === year) : [];
+  return (sameYear.length ? sameYear : found).slice(0, 6);
+}
+
+export const issueYear = (x: IssueHit) => Number((x.date || x.number).slice(0, 4)) || null;
+
+/** Les derniers numéros d'une publication, ou ceux d'une année. */
+export async function issuesOf(code: string, year: number | null, limit = 11): Promise<IssueHit[]> {
+  return rows<IssueHit>(
+    `${ISSUE} WHERE i.publicationcode = ? AND i.date ${year ? "LIKE ?" : "GLOB '[0-9]*' AND i.date <= ?"} ORDER BY i.date ${year ? "ASC" : "DESC"}, i.number DESC LIMIT ${limit}`,
+    [code, year ? `${year}%` : new Date().toISOString().slice(0, 10)],
+  );
 }
 
 export async function omniSearch(input: string): Promise<OmniResults> {

@@ -9,7 +9,8 @@
  * plafonnée sans facturation ; une fois épuisée, l'appel échoue et le client se débrouille
  * sans (src/lib/ai.ts). Une question déjà posée est rendue par le cache, sans rien consommer.
  */
-import { buildMessages, MAX_TOKENS, PROMPT_VERSION, type AskRequest, type AskTask } from "../_lib/askPrompt";
+import { extractJson, extractSql } from "../_lib/answer";
+import { buildMessages, MAX_TOKENS, type AskRequest, type AskTask, type ChatMessage } from "../_lib/askPrompt";
 
 interface Env {
   AI?: { run: (model: string, input: unknown) => Promise<unknown> };
@@ -39,6 +40,10 @@ const MODELS: Record<AskTask, string[]> = {
 /** Aussi acceptés dans `model`, pour comparer (scripts/ask_bench.ts). */
 const BENCH = [GEMMA, GLM, LLAMA, "@cf/ibm-granite/granite-4.0-h-micro", "@cf/openai/gpt-oss-20b"];
 const CACHE_SECONDS = 7 * 24 * 3600;
+/** Une vraie demande tient en quelques Ko (la plus longue : 14 résumés à relire). */
+const MAX_BODY = 20_000;
+/** Patience par modèle (ms) : un modèle muet laisse sa chance au suivant. */
+const PATIENCE_MS: Record<AskTask, number> = { plan: 8_000, recall: 8_000, pick: 7_000, sql: 15_000 };
 
 const json = (body: unknown, status = 200, cache = "no-store") =>
   new Response(JSON.stringify(body), {
@@ -61,9 +66,24 @@ function textOf(out: unknown): string | null {
   return null;
 }
 
-async function cacheKey(body: AskRequest, model: string): Promise<Request> {
-  const q = body.q.normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase();
-  const raw = JSON.stringify([PROMPT_VERSION, body.task, q, body.candidates ?? null, body.hints ?? null, body.previous ?? null, model]);
+/** Une réponse coupée ou illisible ne se rend pas, et surtout ne se garde pas une semaine. */
+const usable = (task: AskTask, text: string) => (task === "sql" ? !!extractSql(text) : !!extractJson(text));
+
+function inTime<T>(ms: number, work: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  work.catch(() => {}); // un échec arrivé trop tard n'intéresse plus personne
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`no answer in ${ms} ms`)), ms);
+  });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * La clé est faite de ce que le modèle lit, et de rien d'autre : une consigne changée change la
+ * clé, un champ en trop dans la demande ne la change pas.
+ */
+async function cacheKey(messages: ChatMessage[], maxTokens: number, model: string): Promise<Request> {
+  const raw = JSON.stringify([messages, maxTokens, model]).normalize("NFC").replace(/\s+/g, " ").toLowerCase();
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(raw));
   const hex = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
   return new Request(`https://ask.cache/${hex}`);
@@ -81,9 +101,15 @@ export async function onRequestPost(context: Context): Promise<Response> {
   const { request, env } = context;
   if (!env.AI) return json({ error: "AI binding unavailable" }, 503);
 
+  // Le quota du jour est partagé par tous les visiteurs : il ne sert qu'aux pages de ce site.
+  if (request.headers.get("sec-fetch-site") === "cross-site") return json({ error: "cross-site request" }, 403);
+  if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY) return json({ error: "body too large" }, 413);
+
   let body: AskRequest & { model?: string };
   try {
-    body = (await request.json()) as AskRequest & { model?: string };
+    const raw = await request.text();
+    if (raw.length > MAX_BODY) return json({ error: "body too large" }, 413);
+    body = JSON.parse(raw) as AskRequest & { model?: string };
   } catch {
     return json({ error: "invalid body" }, 400);
   }
@@ -92,14 +118,14 @@ export async function onRequestPost(context: Context): Promise<Response> {
 
   const forced = typeof body.model === "string" && BENCH.includes(body.model) ? body.model : null;
   const cache = edgeCache();
-  const key = await cacheKey(body, forced ?? "");
+  const key = await cacheKey(messages, MAX_TOKENS[body.task], forced ?? "");
   const known = await cache?.match(key).catch(() => undefined);
   if (known) return known;
 
   const errors: string[] = [];
   for (const model of forced ? [forced] : MODELS[body.task]) {
     try {
-      const out = await env.AI.run(model, {
+      const run = env.AI.run(model, {
         messages,
         max_tokens: MAX_TOKENS[body.task],
         temperature: 0,
@@ -107,10 +133,11 @@ export async function onRequestPost(context: Context): Promise<Response> {
         // toute la réponse (max_tokens).
         ...(/gemma|glm/.test(model) ? { chat_template_kwargs: { enable_thinking: false } } : {}),
       });
+      const out = await inTime(PATIENCE_MS[body.task], run);
       const text = textOf(out)
         ?.replace(/<think>[\s\S]*?<\/think>/g, "")
         .trim();
-      if (text) {
+      if (text && usable(body.task, text)) {
         const res = json({ text, model }, 200, `public, max-age=${CACHE_SECONDS}`);
         if (cache) {
           const put = cache.put(key, res.clone()).catch(() => {});
@@ -119,7 +146,7 @@ export async function onRequestPost(context: Context): Promise<Response> {
         }
         return res;
       }
-      errors.push(`${model}: empty`);
+      errors.push(`${model}: ${text ? "unreadable" : "empty"}`);
     } catch (err) {
       errors.push(`${model}: ${err instanceof Error ? err.message : String(err)}`);
     }
