@@ -8,6 +8,7 @@ import { Facts, Page, Section } from "../components/page";
 import { Breadcrumbs } from "../components/page";
 import { InducksText } from "../components/InducksText";
 import { ShareButton } from "../components/ShareButton";
+import { WhereToRead } from "../components/WhereToRead";
 import { Cover, FullImage } from "../components/ui/Media";
 import { CreatorAvatar } from "../components/people";
 import { Code, CountryTag, KindTag } from "../components/ui/Badges";
@@ -316,6 +317,8 @@ export default function Story() {
               ))}
             </ul>
           )}
+
+          <WhereToRead sid={s.sid} total={s.pubs} />
 
           <Facts
             items={[

@@ -1,123 +1,10 @@
 /* ------------------------------------------------------------------------------------
- * Coquille : rail de navigation (grand écran), barre du haut, barre d'onglets (mobile).
- * La page défile normalement ; seuls le rail et la barre du haut restent en place.
+ * Coquille : barre du haut avec ses menus (grand écran), barre d'onglets (téléphone). La page
+ * défile normalement ; seule la barre du haut reste en place.
  * ---------------------------------------------------------------------------------- */
 
 .app {
   min-height: 100dvh;
-}
-
-/* Rail -------------------------------------------------------------------------------- */
-.rail {
-  position: fixed;
-  inset: 0 auto 0 0;
-  width: var(--rail);
-  display: none;
-  flex-direction: column;
-  gap: var(--s-4);
-  padding: 18px 14px 14px;
-  background: var(--surface);
-  z-index: 30;
-  overflow-y: auto;
-}
-
-.rail__brand {
-  padding: 4px 8px 10px;
-  border-radius: var(--r-sm);
-}
-
-.rail__nav {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-4);
-}
-
-.rail__group {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.rail__group + .rail__group {
-  padding-top: var(--s-4);
-  border-top: 1px solid var(--line);
-}
-
-.rail__link {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 8px 12px;
-  border-radius: var(--r-sm);
-  color: var(--ink-2);
-  font-weight: 500;
-  font-size: var(--t-sm);
-  transition: color 0.15s, background-color 0.15s;
-}
-
-.rail__link > svg,
-.rail__link > span:not(.rail__marker) {
-  position: relative;
-  z-index: 1;
-}
-
-.rail__link:hover {
-  color: var(--ink);
-  background: var(--surface-2);
-}
-
-.rail__link.is-active {
-  color: var(--marker-ink);
-  font-weight: 600;
-}
-.rail__link.is-active:hover {
-  background: transparent;
-}
-
-.rail__marker {
-  position: absolute;
-  inset: 0;
-  border-radius: var(--r-sm);
-  background: var(--marker);
-  z-index: 0;
-}
-
-.rail__foot {
-  margin-top: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.db-status {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 8px;
-  margin-top: var(--s-3);
-  padding: 10px 12px 0;
-  border-top: 1px solid var(--line);
-  font-size: var(--t-xs);
-  color: var(--ink-3);
-  line-height: 1.4;
-}
-
-.db-status__dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--line-strong);
-}
-.db-status__dot.is-ok {
-  background: var(--ok);
-}
-.db-status__dot.is-error {
-  background: var(--signal);
-}
-.db-status__io {
-  flex-basis: 100%;
-  padding-left: 15px;
 }
 
 /* Colonne principale ---------------------------------------------------------------------- */
@@ -154,11 +41,111 @@
   gap: 4px;
 }
 
+.topnav {
+  display: none;
+  align-items: center;
+  gap: 4px;
+}
+.topnav__link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--ink-2);
+  font-size: var(--t-md);
+  font-weight: 600;
+  white-space: nowrap;
+  transition: color 0.15s, background-color 0.15s;
+}
+.topnav__link:hover,
+.topnav__link[aria-expanded="true"] {
+  color: var(--ink);
+  background: var(--surface);
+}
+.topnav__link.is-active {
+  background: var(--marker);
+  color: var(--marker-ink);
+}
+
+/* Les quatre encres de Duckdle. */
+.inks {
+  display: inline-flex;
+}
+.inks i {
+  width: 11px;
+  height: 11px;
+  border: 1.5px solid var(--paper);
+  border-radius: 50%;
+}
+.inks i + i {
+  margin-left: -4px;
+}
+.inks i:nth-child(1) {
+  background: #ffc414;
+}
+.inks i:nth-child(2) {
+  background: #55c3e4;
+}
+.inks i:nth-child(3) {
+  background: #f48cb8;
+}
+.inks i:nth-child(4) {
+  background: var(--ink);
+}
+
+.browse {
+  position: relative;
+}
+.browse__chev {
+  transition: transform 0.2s;
+}
+[aria-expanded="true"] > .browse__chev {
+  transform: rotate(180deg);
+}
+.browse__panel {
+  position: absolute;
+  top: calc(100% + 10px);
+  left: 50%;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  width: min(640px, 92vw);
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--raised);
+  box-shadow: var(--shadow-lg);
+  translate: -50% 0;
+  animation: menu-in 0.16s var(--ease-out);
+}
+.explore-nav--tools {
+  margin-left: 12px;
+  padding-left: 12px;
+  border-left: 1px solid var(--line);
+}
+@keyframes menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+.explore-nav__sister {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  margin: 12px 10px 0;
+  font-weight: 600;
+}
+
 .search-trigger {
   display: none;
   align-items: center;
   gap: 10px;
-  width: min(520px, 100%);
+  width: 230px;
   height: 40px;
   padding: 0 10px 0 14px;
   border: 1px solid var(--line-strong);
@@ -211,6 +198,25 @@
 }
 .page--wide {
   max-width: 1360px;
+}
+
+.db-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.db-status__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--line-strong);
+}
+.db-status__dot.is-ok {
+  background: var(--ok);
+}
+.db-status__dot.is-error {
+  background: var(--signal);
 }
 
 .site-foot {
@@ -307,43 +313,41 @@
 /* Grands écrans ------------------------------------------------------------------------------- */
 @media (min-width: 720px) {
   .main {
-    padding: var(--s-6) 28px var(--s-7);
+    padding: var(--s-6) 28px calc(var(--tabbar) + var(--s-6));
   }
   .site-foot {
-    padding: var(--s-5) 28px var(--s-6);
-  }
-  .tabbar {
-    display: none;
-  }
-  .search-trigger {
-    display: flex;
-  }
-  .topbar__search {
-    display: none;
+    padding: var(--s-5) 28px calc(var(--tabbar) + var(--s-5));
   }
   .topbar {
     padding: 0 28px;
   }
 }
 
-@media (min-width: 1024px) {
-  .rail {
-    display: flex;
-  }
-  .main-col {
-    margin-left: var(--rail);
-  }
-  .topbar__brand {
+@media (min-width: 900px) {
+  .tabbar {
     display: none;
+  }
+  .topnav {
+    display: flex;
+    margin-left: 20px;
   }
   .main {
     padding: var(--s-6) 40px var(--s-8);
   }
   .site-foot {
+    max-width: calc(var(--content) + 80px);
     padding: var(--s-5) 40px var(--s-6);
   }
   .topbar {
-    padding: 0 40px;
+    padding: 0 max(40px, (100vw - var(--content)) / 2);
+  }
+}
+@media (min-width: 1120px) {
+  .search-trigger {
+    display: flex;
+  }
+  .topbar .topbar__search {
+    display: none;
   }
 }
 

@@ -9,8 +9,10 @@ import { Button } from "../components/ui/Button";
 import { Select } from "../components/ui/Controls";
 import { Sheet } from "../components/ui/Overlay";
 import { Skeleton, Spinner } from "../components/ui/States";
+import { cellText, ResultTable } from "../components/ResultTable";
 import { cancelLab, query, rows, type QueryResult } from "../db/client";
-import { ask, extractSql, isReadOnly } from "../lib/ai";
+import { isReadOnly } from "../lib/ai";
+import { askSql } from "../data/askSql";
 import { SQL_EXAMPLES } from "../lib/schemaDoc";
 import { formatBytes, formatNumber } from "../lib/format";
 import { settings } from "../lib/store";
@@ -46,22 +48,6 @@ function useDark() {
   return theme === "dark" || (theme === "system" && sys);
 }
 
-function cellText(v: unknown): string {
-  if (v === null || v === undefined) return "";
-  if (v instanceof Uint8Array) return `<${v.length} bytes>`;
-  return String(v);
-}
-
-function linkFor(col: string, v: unknown): string | null {
-  if (typeof v !== "string" || !v) return null;
-  if (col === "storycode") return routes.story(v);
-  if (col === "issuecode") return routes.issue(v);
-  if (col === "publicationcode") return routes.publication(v);
-  if (col === "personcode") return routes.creator(v);
-  if (col === "charactercode") return routes.character(v);
-  return null;
-}
-
 export default function Lab() {
   const { t } = useTranslation();
   const dark = useDark();
@@ -82,18 +68,16 @@ export default function Lab() {
   const run = useCallback(
     async (text?: string) => {
       const q = (text ?? sql).trim();
-      if (!q) return null;
+      if (!q) return;
       setRunning(true);
       setError(null);
       try {
         const r = await query(q, [], { lane: "lab", maxRows: MAX_ROWS, timeoutMs: 120_000 });
         setResult(r);
-        return null;
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         setError(msg === "cancelled" ? t("lab.cancelled") : msg);
         setResult(null);
-        return msg;
       } finally {
         setRunning(false);
       }
@@ -130,20 +114,11 @@ export default function Lab() {
     setThinking(true);
     setAiNote(null);
     try {
-      let answer = await ask({ task: "sql", q: qn }, ctrl.signal);
-      let generated = extractSql(answer.text);
-      if (!generated || !isReadOnly(generated)) throw new Error(t("lab.aiNoSql"));
-      setSql(generated);
-      let failure = await run(generated);
-      // Une seconde chance : le modèle voit l'erreur de SQLite et corrige sa requête.
-      if (failure && !ctrl.signal.aborted) {
-        answer = await ask({ task: "sql", q: qn, previous: generated, error: failure }, ctrl.signal);
-        generated = extractSql(answer.text);
-        if (generated && isReadOnly(generated)) {
-          setSql(generated);
-          failure = await run(generated);
-        }
-      }
+      // Une seconde chance est comprise : le modèle voit l'erreur de SQLite et corrige sa requête.
+      const answer = await askSql(qn, { signal: ctrl.signal, onSql: setSql, maxRows: MAX_ROWS });
+      if (!answer) throw new Error(t("lab.aiNoSql"));
+      setResult(answer.result);
+      setError(answer.error);
       setAiNote(t("lab.aiBy", { provider: answer.provider }));
     } catch (err) {
       if (!ctrl.signal.aborted) setAiNote(t("lab.aiError", { error: err instanceof Error ? err.message : String(err) }));
@@ -287,40 +262,7 @@ export default function Lab() {
                   </Button>
                 )}
               </div>
-              <div className="table-wrap lab__table">
-                <table className="table table--dense">
-                  <thead>
-                    <tr>
-                      {result.columns.map((c) => (
-                        <th key={c}>{c}</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {result.rows.map((r, i) => (
-                      <tr key={i}>
-                        {result.columns.map((c) => {
-                          const href = linkFor(c, r[c]);
-                          const text = cellText(r[c]);
-                          return (
-                            <td key={c} className={typeof r[c] === "number" ? "num" : undefined}>
-                              {href ? (
-                                <Link className="link" to={href}>
-                                  {text}
-                                </Link>
-                              ) : text.length > 160 ? (
-                                <span title={text}>{text.slice(0, 160)}…</span>
-                              ) : (
-                                text
-                              )}
-                            </td>
-                          );
-                        })}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <ResultTable result={result} />
             </>
           )}
           {!result && !error && !running && <p className="muted">{t("lab.hint")}</p>}

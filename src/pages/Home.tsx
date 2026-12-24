@@ -3,20 +3,21 @@ import { Link, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { motion, useReducedMotion } from "motion/react";
-import { Bird, BookMarked, Dices, FlaskConical, Layers, Library, Orbit, PenLine, Search } from "lucide-react";
+import { Bird, BookMarked, Dices, FlaskConical, Layers, Library, Orbit, PenLine } from "lucide-react";
 import { Page, Section } from "../components/page";
 import { StoryShelf } from "../components/stories";
 import { Cover } from "../components/ui/Media";
 import { Segmented, Select } from "../components/ui/Controls";
 import { Skeleton, ErrorState } from "../components/ui/States";
-import { Button, ButtonLink } from "../components/ui/Button";
+import { ButtonLink } from "../components/ui/Button";
+import { AskBox, useExamples } from "../components/AskBox";
+import { DuckdlePromo } from "../components/DuckdlePromo";
 import { anniversary, dbInfo, storyOfTheDay, today } from "../data/home";
 import { latestIssues } from "../data/issues";
 import { countries } from "../data/publications";
 import { randomStory, storyDetail } from "../data/stories";
 import { InducksText } from "../components/InducksText";
 import { Code } from "../components/ui/Badges";
-import { ui } from "../lib/ui";
 import { routes } from "../lib/routes";
 import { formatDate, formatNumber } from "../lib/format";
 import { countryName, rolesLabel } from "../lib/inducks";
@@ -24,19 +25,9 @@ import { useHomeCountry } from "../lib/homeCountry";
 import { useInView } from "../lib/useInView";
 import { settings } from "../lib/store";
 
-/** Exemples de la palette, dans les noms que connaît le lecteur de chaque langue. */
-const EXAMPLES: Record<string, string[]> = {
-  fr: ["Carl Barks", "Don Rosa", "Picsou Magazine", "Topolino 3000", "Géo Trouvetou"],
-  en: ["Carl Barks", "Don Rosa", "Uncle Scrooge", "Gyro Gearloose", "Topolino 3000"],
-  de: ["Carl Barks", "Don Rosa", "Lustiges Taschenbuch", "Onkel Dagobert", "Daniel Düsentrieb"],
-  it: ["Romano Scarpa", "Giorgio Cavazzano", "Topolino 3000", "Zio Paperone", "Carl Barks"],
-  es: ["Carl Barks", "Don Rosa", "Tío Gilito", "Pato Donald", "Topolino 3000"],
-  pt: ["Carl Barks", "Don Rosa", "Tio Patinhas", "Pato Donald", "Topolino 3000"],
-  nl: ["Carl Barks", "Don Rosa", "Donald Duck", "Oom Dagobert", "Willie Wortel"],
-};
-
 function Hero() {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
+  const examples = useExamples();
   const reduce = useReducedMotion();
   const navigate = useNavigate();
   const info = useQuery({ queryKey: ["dbinfo"], queryFn: dbInfo, staleTime: Infinity });
@@ -60,10 +51,27 @@ function Hero() {
     }
   };
 
+  const samples = [
+    ["memory", examples.memory],
+    ["missing", examples.missing],
+    ["issue", examples.issue],
+  ] as const;
+
   return (
     <section className="hero">
       <div className="hero__text">
         <h1 className="hero__title">{t("home.title")}</h1>
+        <AskBox size="lg" />
+        <ul className="hero__samples">
+          {samples.map(([key, q]) => (
+            <li key={key}>
+              <Link to={routes.ask(q)}>
+                <small>{t(`home.do.${key}`)}</small>
+                <span>{q}</span>
+              </Link>
+            </li>
+          ))}
+        </ul>
         <p className="hero__lead">
           {stats
             ? t("home.lead", {
@@ -72,27 +80,10 @@ function Hero() {
                 creators: formatNumber(stats.creators),
               })
             : t("home.leadLoading")}
+          <button type="button" className="hero__random" onClick={surprise} disabled={rolling}>
+            <Dices size={17} aria-hidden /> {t("home.random")}
+          </button>
         </p>
-        <button className="hero__search" onClick={() => ui.openPalette()}>
-          <Search size={20} />
-          <span>{t("home.searchPlaceholder")}</span>
-        </button>
-        <div className="hero__examples">
-          <span className="muted">{t("home.try")}</span>
-          {(EXAMPLES[(i18n.resolvedLanguage || "en").split("-")[0]] ?? EXAMPLES.en).map((ex) => (
-            <button key={ex} className="example" onClick={() => ui.openPalette(ex)}>
-              {ex}
-            </button>
-          ))}
-        </div>
-        <div className="hero__actions">
-          <Button variant="primary" icon={<Search size={17} />} onClick={() => navigate(routes.search())}>
-            {t("home.advanced")}
-          </Button>
-          <Button icon={<Dices size={17} />} onClick={surprise} disabled={rolling}>
-            {t("home.random")}
-          </Button>
-        </div>
       </div>
       <div className="hero__covers" aria-hidden>
         {shown.length === 0 && covers.isLoading && (
@@ -342,6 +333,7 @@ export default function Home() {
     <Page>
       <Hero />
       <Daily />
+      <DuckdlePromo />
       <Latest />
       <Anniversary />
       <ExploreList />

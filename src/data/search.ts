@@ -52,7 +52,7 @@ function build(f: SearchFilters) {
     if (f.inDescriptions) {
       ctes.push(`c_text AS (
         SELECT r.sid FROM fts_story t JOIN story_rank r ON r.rank = t.rowid WHERE fts_story MATCH ?
-        UNION SELECT rowid FROM fts_desc WHERE fts_desc MATCH ?)`);
+        UNION SELECT r.sid FROM fts_desc t JOIN story_rank r ON r.rank = t.rowid WHERE fts_desc MATCH ?)`);
       params.push(words, words);
     } else {
       ctes.push(`c_text AS (

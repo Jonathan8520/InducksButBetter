@@ -102,6 +102,11 @@ def norm(text):
     )
 
 
+def lastword(text):
+    """Dernier mot d'un nom normalisé : « carl barks » -> « barks »."""
+    return (text or "").split(" ")[-1]
+
+
 def pack(code):
     """Code d'histoire compacté pour la recherche : minuscules, sans espaces."""
     if code is None:
@@ -1061,8 +1066,47 @@ step("publication_label", """
        SELECT code, COALESCE(title, code), countrycode, issues FROM publication""")
 
 
+# --- « Demander » -------------------------------------------------------------------------
+# Un nom exact, dans n'importe quelle langue, en une lecture (« Géo Trouvetou », « Barks »).
+# kind : c personnage, p auteur (nom entier, autres noms, et nom de famille seul).
+step("name_index", """
+    CREATE TABLE name_index (
+        norm TEXT, kind TEXT, code TEXT, name TEXT, stories INTEGER,
+        PRIMARY KEY (norm, kind, code)
+    ) WITHOUT ROWID""", """
+    INSERT OR IGNORE INTO name_index
+    SELECT norm(n.name), 'c', c.code, c.name, c.stories FROM character c JOIN (
+        SELECT code, name FROM character UNION SELECT code, name FROM character_name
+        UNION SELECT code, name FROM character_alias) n ON n.code = c.code
+    WHERE c.stories > 0 AND n.name IS NOT NULL""", """
+    INSERT OR IGNORE INTO name_index
+    SELECT norm(n.name), 'p', p.code, p.name, p.stories FROM person p JOIN (
+        SELECT code, name FROM person UNION SELECT code, name FROM person_alias
+        UNION SELECT code, birthname FROM person) n ON n.code = p.code
+    WHERE p.stories > 0 AND n.name IS NOT NULL""", """
+    INSERT OR IGNORE INTO name_index
+    SELECT lastword(norm(name)), 'p', code, name, stories FROM person
+    WHERE stories >= 20 AND length(lastword(norm(name))) >= 4""")
+
+# Retrouver une histoire d'après un souvenir : ce qu'il faut pour départager des candidates, en
+# une ligne, rangé par popularité. Les histoires dont on se souvient sont presque toujours
+# parmi les plus publiées : leurs lignes sont voisines, donc lues en quelques tranches.
+step("story_memory", """
+    CREATE TABLE story_memory (
+        rank INTEGER PRIMARY KEY, sid INTEGER, title TEXT, date TEXT, pubs INTEGER,
+        creators TEXT, chars TEXT, text TEXT
+    )""", """
+    INSERT INTO story_memory
+    SELECT rk.rank, s.sid, s.title, s.date, s.pubs, s.creators,
+           (SELECT '|' || GROUP_CONCAT(charactercode, '|') || '|' FROM story_char c WHERE c.sid = s.sid),
+           (SELECT substr(text, 1, 260) FROM story_desc d WHERE d.sid = s.sid
+            ORDER BY CASE lang WHEN 'en' THEN 0 WHEN 'fr' THEN 1 WHEN 'de' THEN 2 WHEN 'it' THEN 3 ELSE 4 END LIMIT 1)
+    FROM story_rank rk JOIN story s ON s.sid = rk.sid
+    WHERE s.kind IN ('n', 'k')""")
+
+
 # --- Recherche plein texte ---------------------------------------------------------------
-# Index sans contenu : rowid = sid (ou rowid de la table source). Le texte n'est pas
+# Index sans contenu : rowid = rang de popularité (story_rank), comme pour les titres. Le texte n'est pas
 # dupliqué, seul l'index l'est. Le tokenizer unicode61 replie casse et accents.
 
 FTS = [
@@ -1078,9 +1122,9 @@ FTS = [
         FROM story_rank rk JOIN story st ON st.sid = rk.sid"""),
     # Descriptions et résumés.
     ("fts_desc", "unicode61 remove_diacritics 2", """
-        SELECT st.sid, (SELECT GROUP_CONCAT(text, ' ') FROM story_desc d WHERE d.sid = st.sid)
-        FROM story st
-        WHERE EXISTS (SELECT 1 FROM story_desc d WHERE d.sid = st.sid)"""),
+        SELECT rk.rank, (SELECT GROUP_CONCAT(text, ' ') FROM story_desc d WHERE d.sid = rk.sid)
+        FROM story_rank rk
+        WHERE EXISTS (SELECT 1 FROM story_desc d WHERE d.sid = rk.sid)"""),
 ]
 
 #: Petites tables de noms : FTS trigram AVEC une colonne clé (pas de rowid stable à exploiter).
@@ -1129,6 +1173,7 @@ def build_final(staging: str, out: str) -> dict:
     db.execute("PRAGMA temp_store=MEMORY")
     db.create_function("norm", 1, norm, deterministic=True)
     db.create_function("pack", 1, pack, deterministic=True)
+    db.create_function("lastword", 1, lastword, deterministic=True)
     db.execute(f"ATTACH DATABASE '{staging}' AS s")
 
     t0 = time.time()

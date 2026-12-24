@@ -15,6 +15,7 @@ import { Input, Pager, Segmented, Select, Tabs } from "../components/ui/Controls
 import { ErrorState, NotFound, Skeleton, Spinner } from "../components/ui/States";
 import { nationalities, personDetail, personIssues, personKindCounts, personStories, topPeople } from "../data/people";
 import { suggestPeople } from "../data/omni";
+import { DUCKDLE } from "../lib/duckdle";
 import { decodeSegment, inducksUrl, routes } from "../lib/routes";
 import { formatDate, formatNumber, yearSpan } from "../lib/format";
 import { countryName, roleLabel } from "../lib/inducks";
@@ -216,6 +217,8 @@ export function Creator() {
   if (!p) return <Page><Skeleton w="40%" h={40} /><Skeleton w="100%" h={240} /></Page>;
 
   const maxRole = Math.max(1, ...p.roleCounts.map((r) => r.n));
+  // Un dessinateur au trait installé : c'est lui qu'on apprend à reconnaître dans Duckdle.
+  const draws = p.roleCounts.some((r) => r.role === "a" && r.n >= 100);
   const tabs = [
     { value: "stories", label: t("creator.tabStories"), count: p.stories ?? 0 },
     ...p.jobs.map((j) => ({ value: `job-${j.job}`, label: t(`creator.jobTab.${j.job}`), count: j.n })),
@@ -232,10 +235,18 @@ export function Creator() {
           </span>
         }
         actions={
-          <a className="btn btn--ghost btn--md" href={inducksUrl.creator(p.code)} target="_blank" rel="noreferrer">
-            <span>{t("common.onInducks")}</span>
-            <ExternalLink size={15} />
-          </a>
+          <>
+            {draws && (
+              <a className="btn btn--marker btn--md" href={DUCKDLE} target="_blank" rel="noopener">
+                <span>{t("duckdle.creator")}</span>
+                <ExternalLink size={15} />
+              </a>
+            )}
+            <a className="btn btn--ghost btn--md" href={inducksUrl.creator(p.code)} target="_blank" rel="noreferrer">
+              <span>{t("common.onInducks")}</span>
+              <ExternalLink size={15} />
+            </a>
+          </>
         }
       />
       <div className="profile">

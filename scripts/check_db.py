@@ -31,7 +31,7 @@ def check(label: str, ok: bool, detail: str = "") -> None:
 BIG = {
     "story", "story_title", "story_search", "story_pub", "story_country", "story_job",
     "story_char", "story_desc", "story_version", "toc", "issue", "character_story",
-    "person_story", "person_issue", "story_code",
+    "person_story", "person_issue", "story_code", "story_memory", "name_index",
 }
 
 #: Requêtes chaudes (forme identique à celles de src/data/*.ts).
@@ -52,6 +52,12 @@ HOT = {
     "titres (FTS, par popularité)": (
         "SELECT r.sid FROM (SELECT rowid FROM fts_story WHERE fts_story MATCH ? ORDER BY rowid "
         "LIMIT 6) t JOIN story_rank r ON r.rank = t.rowid", ['"picsou"*']),
+    "résumés (FTS, par popularité)": (
+        "SELECT rowid FROM fts_desc WHERE fts_desc MATCH ? LIMIT 6000", ['"lemming"*']),
+    "souvenir : candidates": ("SELECT * FROM story_memory WHERE rank IN (1, 2, 3)", []),
+    "nom exact": (
+        "SELECT code, name, stories FROM name_index WHERE norm = ? AND kind = 'c' ORDER BY stories DESC LIMIT 1",
+        ["picsou"]),
     "code d'histoire": (
         "SELECT sid FROM story_code WHERE code >= ? AND code < ? LIMIT 6", ["wos386", "wos386￿"]),
     "parutions récentes d'un pays": (
@@ -111,6 +117,13 @@ def main() -> int:
     check("recherche plein texte", hits > 0, f"{hits} résultats")
     hits = db.execute("SELECT COUNT(*) FROM fts_person WHERE fts_person MATCH '\"rosa\"'").fetchone()[0]
     check("recherche d'auteur (trigrammes)", hits > 0, f"{hits} résultats")
+    row = one("SELECT code FROM name_index WHERE norm = 'geo trouvetou' AND kind = 'c' ORDER BY stories DESC")
+    check("nom exact d'un personnage", bool(row) and row[0] == "GY", str(row))
+    row = one("SELECT code FROM name_index WHERE norm = 'barks' AND kind = 'p' ORDER BY stories DESC")
+    check("nom de famille d'un auteur", bool(row) and row[0] == "CB", str(row))
+    row = one("SELECT m.title, m.chars, m.text FROM fts_desc f JOIN story_memory m ON m.rank = f.rowid "
+              "WHERE fts_desc MATCH '\"flipism\"' ORDER BY m.rank LIMIT 1")
+    check("histoire retrouvée par son résumé", bool(row) and row[0] == "Flip Decision" and "|DD|" in row[1] and bool(row[2]), str(row)[:80])
     n = one("SELECT COUNT(*) FROM toc WHERE first = 1")[0]
     check("premières parutions", n > 100_000, f"{n:,}")
     row = one("SELECT years FROM person WHERE code = 'CB'")

@@ -48,7 +48,7 @@ toc(issuecode, pos, entry, sid, title, kind, pages, num, den, part, creators, im
 issue_job(issuecode, personcode, job)
 issue_collecting(a, b, dir 'collects'|'collected')
 fts_story(text) -- FTS5 over all titles; rowid = story_rank.rank. Use: SELECT r.sid FROM fts_story f JOIN story_rank r ON r.rank = f.rowid WHERE fts_story MATCH '"word"'
-fts_desc(text) -- FTS5 over descriptions; rowid = sid
+fts_desc(text) -- FTS5 over descriptions in all languages; rowid = story_rank.rank, same join as fts_story
 fts_person(key, text), fts_character(key, text), fts_publication(key, text), fts_subseries(key, text) -- trigram FTS on lower-case names without accents; key = code
 meta(key PK, value)
 `.trim();

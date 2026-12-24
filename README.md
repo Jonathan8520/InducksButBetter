@@ -2,8 +2,8 @@
 
 Toutes les bandes dessinées Disney indexées par [I.N.D.U.C.K.S.](https://inducks.org), consultables
 dans le navigateur **sans rien télécharger ni importer** : histoires, numéros, publications,
-auteurs, personnages, univers et séries, avec une recherche multicritère, votre collection, et un
-labo SQL assisté par IA.
+auteurs, personnages, univers et séries. **Une seule barre** accepte un titre, un nom, un numéro ou une
+question entière : « Don Rosa jamais publié en France », « un lemming avale la clé du coffre de Picsou ».
 
 **En ligne : https://inducksbutbetter-demo.pages.dev**
 
@@ -13,12 +13,17 @@ labo SQL assisté par IA.
 |---|---|---|
 | Données | l'utilisateur télécharge une base de ~320 Mo, ou importe lui-même les fichiers ISV | rien à faire : le navigateur lit à distance les seules pages utiles (quelques centaines de Ko par fiche) |
 | Fraîcheur | base figée, reconstruite à la main | reconstruite **chaque nuit** depuis l'export public d'Inducks |
-| Assistant SQL | modèle IA téléchargé dans le navigateur (WebGPU, plusieurs centaines de Mo) | modèle hébergé (Workers AI), sans clé ; clé personnelle optionnelle (Groq, OpenRouter, Mistral, Gemini) |
+| Assistant | modèle IA téléchargé dans le navigateur (WebGPU, plusieurs centaines de Mo) qui écrit du SQL | modèle hébergé (Workers AI), sans clé, qui comprend la question ; clé personnelle optionnelle (Groq, OpenRouter, Mistral, Gemini) |
 | Interface | thème par défaut de la bibliothèque de composants | identité propre, responsive, animations, palette de recherche (Ctrl K) |
 
 ## Ce qu'on y trouve
 
-- **Recherche** par titre (toutes langues), code, personnage, auteur et rôle, période, pages,
+- **Demander** (`/ask`) : une question en langage courant, des histoires en réponse. Les critères compris
+  sont affichés et modifiables ; une histoire racontée de mémoire est retrouvée dans les résumés ; une
+  question chiffrée donne un tableau. Voir [Assistant](#assistant).
+- **Où la lire** : sur chaque fiche, les numéros de votre pays qui contiennent l'histoire, les plus
+  récents d'abord, avec leur couverture ; ou les pays où la chercher si elle y est inédite.
+- **Recherche détaillée** par titre (toutes langues), code, personnage, auteur et rôle, période, pages,
   pays de parution ou d'absence (« jamais publiée en France »), avec export CSV.
 - **Palette** (Ctrl K ou `/`) : histoires, numéros (« Picsou Magazine 272 »), auteurs,
   personnages, publications et séries en une seule saisie.
@@ -32,6 +37,8 @@ labo SQL assisté par IA.
   raccourcis « ce qui me manque » chez Barks, Rosa, Scarpa…
 - **Labo SQL** : éditeur avec autocomplétion du schéma, exemples, et assistant qui écrit la
   requête à partir d'une question en français.
+- **[Duckdle](https://jonathan8520.github.io/duckdle/)**, le site frère : quatre petits jeux par jour avec
+  les planches de cette base. Chaque site renvoie vers l'autre.
 - **Histoire du jour** à l'accueil, et les liens d'Inducks fonctionnent tels quels : remplacer
   `inducks.org` par l'adresse du site dans `…/story.php?c=…` mène à la même fiche.
 - **Liens partagés** avec titre, auteurs et image de la fiche (aperçus des messageries et
@@ -84,6 +91,35 @@ navigateur : React ─► pool de Web Workers SQLite (WASM) ─► VFS HTTP ─�
   de secours dans `scripts/person_photos.json`). Le site affiche la vignette Commons et, sur la
   fiche, le crédit de la photo lu sur Commons. Sans photo : les initiales.
 
+## Assistant
+
+Le modèle n'écrit ni codes ni histoires : il range la question dans une petite fiche de critères
+(personnages, auteurs, période, pays, mots d'un résumé probable). Tout le reste se fait sur la vraie base,
+dans le navigateur (`src/data/ask.ts`), donc une histoire affichée existe toujours.
+
+| Tâche (`functions/_lib/askPrompt.ts`) | Modèle, puis secours | Pour |
+|---|---|---|
+| `plan` | Gemma 4 26B, GLM 4.7 Flash, Llama 3.3 70B | la fiche de critères |
+| `recall` | Llama 3.3 70B, Gemma 4 | proposer des titres pour un souvenir, vérifiés dans la base |
+| `pick` | Gemma 4, GLM 4.7 Flash, Llama 3.3 70B | relire les résumés trouvés et désigner le bon |
+| `sql` | Gemma 4, Llama 3.3 70B | les questions chiffrées seulement |
+
+Deux tables servent ces questions en peu de lectures : `name_index` (un nom exact, dans toutes les
+langues) et `story_memory` (de quoi départager des candidates, rangées par popularité).
+
+**Mesurer avant de changer** : `scripts/ask_bench.ts` pose 46 questions dont la réponse est connue, avec les
+vraies fonctions du site et le vrai service.
+
+```bash
+IBB_DB=data/inducks.sqlite pnpm exec vitest run --config scripts/ask_bench.config.ts
+ASK_MODEL=@cf/zai-org/glm-4.7-flash IBB_DB=… pnpm exec vitest run --config scripts/ask_bench.config.ts
+```
+
+Relevé du 24 décembre 2026 : 23 sur 24 pour les questions qui ont servi au réglage (l'ancien assistant SQL en
+réussissait 9, avec un corrigé un peu différent), 17 sur 22 pour celles qui n'y ont pas servi. Cloudflare retire
+des modèles plusieurs fois par an : si l'assistant ne répond plus, vérifier d'abord la liste de
+`functions/api/ask.ts`.
+
 ## Développer
 
 Prérequis : Node 22, pnpm 10, Python 3.12.
@@ -117,7 +153,8 @@ principaux sur le site compilé), puis publication sur Cloudflare Pages (secrets
 activé dans les réglages du dépôt (source : GitHub Actions).
 
 La liaison Workers AI (`wrangler.toml`) alimente `functions/api/ask.ts`. Sur le plan gratuit,
-l'allocation quotidienne est plafonnée sans facturation possible.
+l'allocation quotidienne est plafonnée sans facturation possible ; une fois épuisée, la question se
+cherche mot à mot, sans assistant.
 
 ## Crédits
 

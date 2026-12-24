@@ -12,8 +12,8 @@ const base = (process.argv[2] ?? "http://127.0.0.1:4173").replace(/\/$/, "");
 
 /** [adresse, sélecteur attendu, contrôle supplémentaire sur la page] */
 const PAGES = [
-  ["/", ".hero__title"],
-  ["/stories/W+OS++386-02", ".detail__title", async (p) => (await p.textContent(".detail__title"))?.includes("Poor Old Man")],
+  ["/", ".hero__title", async (p) => (await p.locator('a[href^="https://jonathan8520.github.io/duckdle/"]').count()) >= 2],
+  ["/stories/W+OS++386-02", ".detail__title", async (p) => (await p.textContent(".detail__title"))?.includes("Poor Old Man") && (await p.locator(".where__list li").first().waitFor({ timeout: 20_000 }), true)],
   ["/issues/fr/PM/272", ".toc", async (p) => (await p.locator(".toc__row").count()) >= 4],
   ["/search?q=klondike", ".story-row", async (p) => (await p.locator(".story-row").count()) >= 5],
   ["/creators/CB", ".year-chart"],
@@ -22,6 +22,8 @@ const PAGES = [
   ["/countries", ".country-list li"],
   ["/collection", "textarea"],
   ["/lab", ".cm-content"],
+  // Sans fonction serveur ici, l'assistant ne répond pas : la question se cherche mot à mot.
+  ["/ask?q=klondike", ".story-row, .best", async (p) => (await p.locator(".askbox input").inputValue()) === "klondike"],
   ["/story.php?c=W+OS++386-02", ".detail__title"],
 ];
 
@@ -38,7 +40,7 @@ page.on("console", (m) => {
 // Les images viennent d'inducks.org, de notre copie (mirror/), de Duck Database ou de
 // Wikimedia Commons (photos d'auteurs) :
 // inutile de les attendre en CI, ni de solliciter ces sites à chaque construction.
-await context.route(/inducks\.org|outducks\.org|duckdatabase\.org|sslip\.io|wikimedia\.org/, (route) => route.abort());
+await context.route(/inducks\.org|outducks\.org|duckdatabase\.org|sslip\.io|wikimedia\.org|pollinations\.ai/, (route) => route.abort());
 
 let failed = 0;
 for (const [path, selector, extra] of PAGES) {

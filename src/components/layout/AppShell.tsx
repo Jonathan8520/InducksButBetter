@@ -1,11 +1,11 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { Link, NavLink, useLocation } from "react-router-dom";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Link, useLocation } from "react-router-dom";
 import { AnimatePresence, motion } from "motion/react";
-import { Compass, Moon, Search, Sun, SunMoon } from "lucide-react";
+import { ArrowUpRight, ChevronDown, Compass, Moon, Search, Sun, SunMoon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import { Logo } from "./Logo";
-import { FOOTER, PRIMARY, SECONDARY, isActive, type NavItem } from "./nav";
+import { ASK, BROWSE, COLLECTION, HOME, TOOLS, isActive, type NavItem } from "./nav";
 import { CommandPalette } from "./CommandPalette";
 import { Dialog, Sheet } from "../ui/Overlay";
 import { IconButton } from "../ui/Button";
@@ -15,25 +15,7 @@ import { onIo, sessionIo } from "../../db/client";
 import { formatBytes, formatDate } from "../../lib/format";
 import { dbInfo } from "../../data/home";
 import { routes } from "../../lib/routes";
-
-function RailLink({ item, pathname }: { item: NavItem; pathname: string }) {
-  const { t } = useTranslation();
-  const active = isActive(item, pathname);
-  const Icon = item.icon;
-  return (
-    <NavLink to={item.to} className={`rail__link${active ? " is-active" : ""}`} aria-current={active ? "page" : undefined}>
-      {active && (
-        <motion.span
-          layoutId="rail-marker"
-          className="rail__marker"
-          transition={{ type: "spring", stiffness: 480, damping: 38 }}
-        />
-      )}
-      <Icon size={18} strokeWidth={1.8} />
-      <span>{t(`nav.${item.key}`)}</span>
-    </NavLink>
-  );
-}
+import { DUCKDLE } from "../../lib/duckdle";
 
 function useSessionIo() {
   const [io, setIo] = useState({ ...sessionIo });
@@ -85,9 +67,103 @@ function SearchTrigger() {
   return (
     <button className="search-trigger" onClick={() => ui.openPalette()}>
       <Search size={17} />
-      <span>{t("palette.trigger")}</span>
+      <span>{t("palette.short")}</span>
       <kbd>{mac ? "⌘" : "Ctrl"} K</kbd>
     </button>
+  );
+}
+
+function MenuLink({ item, pathname, onPick }: { item: NavItem; pathname: string; onPick?: () => void }) {
+  const { t } = useTranslation();
+  const Icon = item.icon;
+  return (
+    <Link to={item.to} onClick={onPick} className={`explore-nav__link${isActive(item, pathname) ? " is-active" : ""}`}>
+      <Icon size={20} strokeWidth={1.8} />
+      <span>
+        <strong>{t(`nav.${item.key}`)}</strong>
+        <small>{t(`nav.hint.${item.key}`)}</small>
+      </span>
+    </Link>
+  );
+}
+
+/** Le lien vers Duckdle, avec ses quatre encres. */
+function DuckdleLink({ className }: { className: string }) {
+  return (
+    <a className={className} href={DUCKDLE} target="_blank" rel="noopener">
+      <span className="inks" aria-hidden>
+        <i /> <i /> <i /> <i />
+      </span>
+      Duckdle
+      <ArrowUpRight size={14} aria-hidden />
+    </a>
+  );
+}
+
+/** Menu « Explorer » de la barre du haut : il s'ouvre au clic et se ferme dès qu'on en sort. */
+function BrowseMenu() {
+  const { t } = useTranslation();
+  const { pathname } = useLocation();
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => setOpen(false), [pathname]);
+  useEffect(() => {
+    if (!open) return;
+    const outside = (e: PointerEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
+    const escape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setOpen(false);
+      box.current?.querySelector("button")?.focus();
+    };
+    window.addEventListener("pointerdown", outside);
+    window.addEventListener("keydown", escape);
+    return () => {
+      window.removeEventListener("pointerdown", outside);
+      window.removeEventListener("keydown", escape);
+    };
+  }, [open]);
+  const active = [...BROWSE, ...TOOLS].some((i) => isActive(i, pathname));
+  return (
+    <div className="browse" ref={box} onBlur={(e) => e.relatedTarget && !e.currentTarget.contains(e.relatedTarget as Node) && setOpen(false)}>
+      <button className={`topnav__link${active ? " is-active" : ""}`} aria-expanded={open} aria-controls="browse-menu" onClick={() => setOpen(!open)}>
+        {t("nav.explore")} <ChevronDown size={16} aria-hidden className="browse__chev" />
+      </button>
+      {open && (
+        <div className="browse__panel" id="browse-menu">
+          <nav className="explore-nav" aria-label={t("nav.explore")}>
+            {BROWSE.map((item) => (
+              <MenuLink key={item.key} item={item} pathname={pathname} onPick={() => setOpen(false)} />
+            ))}
+          </nav>
+          <nav className="explore-nav explore-nav--tools" aria-label={t("nav.tools")}>
+            {TOOLS.map((item) => (
+              <MenuLink key={item.key} item={item} pathname={pathname} onPick={() => setOpen(false)} />
+            ))}
+          </nav>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function TopNav() {
+  const { t } = useTranslation();
+  const { pathname } = useLocation();
+  const link = (item: NavItem) => {
+    const active = isActive(item, pathname);
+    return (
+      <Link to={item.to} className={`topnav__link${active ? " is-active" : ""}`} aria-current={active ? "page" : undefined}>
+        {t(`nav.${item.key}`)}
+      </Link>
+    );
+  };
+  return (
+    <nav className="topnav" aria-label={t("nav.main")}>
+      {link(ASK)}
+      <BrowseMenu />
+      {link(COLLECTION)}
+      <DuckdleLink className="topnav__link topnav__sister" />
+    </nav>
   );
 }
 
@@ -99,19 +175,11 @@ function Explore() {
   return (
     <Sheet open={open} onClose={() => ui.set({ explore: false })} title={t("nav.explore")} side="left">
       <nav className="explore-nav">
-        {[...PRIMARY.slice(2), ...SECONDARY, ...FOOTER].map((item) => {
-          const Icon = item.icon;
-          return (
-            <Link key={item.key} to={item.to} className={`explore-nav__link${isActive(item, pathname) ? " is-active" : ""}`}>
-              <Icon size={20} strokeWidth={1.8} />
-              <span>
-                <strong>{t(`nav.${item.key}`)}</strong>
-                <small>{t(`nav.hint.${item.key}`)}</small>
-              </span>
-            </Link>
-          );
-        })}
+        {[...BROWSE, ...TOOLS].map((item) => (
+          <MenuLink key={item.key} item={item} pathname={pathname} onPick={() => ui.set({ explore: false })} />
+        ))}
       </nav>
+      <DuckdleLink className="explore-nav__sister" />
     </Sheet>
   );
 }
@@ -120,36 +188,26 @@ function TabBar() {
   const { t } = useTranslation();
   const { pathname } = useLocation();
   const explore = useUi((s) => s.explore);
-  const tabs = [PRIMARY[0], PRIMARY[1], SECONDARY[0]];
-  const exploreActive =
-    explore || [...PRIMARY.slice(2), SECONDARY[1], ...FOOTER].some((i) => isActive(i, pathname));
+  const exploreActive = explore || [...BROWSE, ...TOOLS].some((i) => isActive(i, pathname));
+  const tab = (item: NavItem) => {
+    const Icon = item.icon;
+    const active = !explore && isActive(item, pathname);
+    return (
+      <Link to={item.to} className={`tabbar__item${active ? " is-active" : ""}`} aria-current={active ? "page" : undefined}>
+        <Icon size={21} strokeWidth={1.8} />
+        <span>{t(`nav.${item.key}`)}</span>
+      </Link>
+    );
+  };
   return (
     <nav className="tabbar" aria-label={t("nav.main")}>
-      {tabs.slice(0, 2).map((item) => {
-        const Icon = item.icon;
-        const active = !explore && isActive(item, pathname);
-        return (
-          <Link key={item.key} to={item.to} className={`tabbar__item${active ? " is-active" : ""}`}>
-            <Icon size={21} strokeWidth={1.8} />
-            <span>{t(`nav.${item.key}`)}</span>
-          </Link>
-        );
-      })}
-      <button className={`tabbar__item${exploreActive ? " is-active" : ""}`} onClick={() => ui.set({ explore: !explore })}>
+      {tab(HOME)}
+      {tab(ASK)}
+      <button className={`tabbar__item${exploreActive ? " is-active" : ""}`} aria-expanded={explore} onClick={() => ui.set({ explore: !explore })}>
         <Compass size={21} strokeWidth={1.8} />
         <span>{t("nav.explore")}</span>
       </button>
-      {(() => {
-        const item = tabs[2];
-        const Icon = item.icon;
-        const active = !explore && isActive(item, pathname);
-        return (
-          <Link to={item.to} className={`tabbar__item${active ? " is-active" : ""}`}>
-            <Icon size={21} strokeWidth={1.8} />
-            <span>{t(`nav.${item.key}`)}</span>
-          </Link>
-        );
-      })()}
+      {tab(COLLECTION)}
     </nav>
   );
 }
@@ -240,43 +298,21 @@ export function AppShell({ children }: { children: ReactNode }) {
       <a className="skip-link" href="#main">
         {t("nav.skip")}
       </a>
-      <aside className="rail" aria-label={t("nav.main")}>
-        <Link to={routes.home()} className="rail__brand" aria-label="InducksButBetter">
+      <header className="topbar">
+        <Link to={routes.home()} className="topbar__brand" aria-label="InducksButBetter">
           <Logo />
         </Link>
-        <nav className="rail__nav">
-          <div className="rail__group">
-            {PRIMARY.map((item) => (
-              <RailLink key={item.key} item={item} pathname={pathname} />
-            ))}
-          </div>
-          <div className="rail__group">
-            {SECONDARY.map((item) => (
-              <RailLink key={item.key} item={item} pathname={pathname} />
-            ))}
-          </div>
-        </nav>
-        <div className="rail__foot">
-          {FOOTER.map((item) => (
-            <RailLink key={item.key} item={item} pathname={pathname} />
-          ))}
-          <DbStatus />
+        <TopNav />
+        <div className="topbar__actions">
+          <SearchTrigger />
+          <IconButton label={t("palette.trigger")} className="topbar__search" onClick={() => ui.openPalette()}>
+            <Search size={19} />
+          </IconButton>
+          <ThemeButton />
         </div>
-      </aside>
+      </header>
 
       <div className="main-col">
-        <header className="topbar">
-          <Link to={routes.home()} className="topbar__brand" aria-label="InducksButBetter">
-            <Logo />
-          </Link>
-          <SearchTrigger />
-          <div className="topbar__actions">
-            <IconButton label={t("palette.trigger")} className="topbar__search" onClick={() => ui.openPalette()}>
-              <Search size={19} />
-            </IconButton>
-            <ThemeButton />
-          </div>
-        </header>
         <main id="main" className="main" tabIndex={-1}>
           {children}
         </main>
@@ -288,7 +324,12 @@ export function AppShell({ children }: { children: ReactNode }) {
             </a>{" "}
             {t("footer.disclaimer")}
           </p>
+          <DbStatus />
           <p className="muted">
+            <a className="link" href={DUCKDLE} target="_blank" rel="noopener">
+              Duckdle
+            </a>{" "}
+            <span aria-hidden>/</span>{" "}
             <Link className="link" to={routes.about()}>
               {t("nav.about")}
             </Link>{" "}

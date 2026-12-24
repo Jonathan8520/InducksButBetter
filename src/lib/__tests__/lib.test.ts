@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import { ftsTrigram, ftsWords, highlight, norm, packCode } from "../text";
 import { decodeSegment, routes, splitIssue } from "../routes";
 import { parseCollection } from "../collection";
-import { extractSql, isReadOnly } from "../ai";
+import { extractJson, extractSql, isReadOnly } from "../ai";
+import { closestInQuestion, plotWords, readPlan } from "../plan";
+import { buildMessages } from "../../../functions/_lib/askPrompt";
 import { bestKind, groupKindCounts, isKindFilter, kindSql } from "../kinds";
 import { htmlToText, photoCredit, photoPage, photoUrl } from "../photos";
 import {
@@ -282,5 +284,59 @@ describe("photos d'auteurs", () => {
     });
     expect(asked).toContain("titles=File%3ACarl_barks.jpg");
     expect(asked).toContain("origin=*");
+  });
+});
+
+describe("fiche de critères de l'assistant", () => {
+  it("lit une réponse entourée de texte", () => {
+    expect(extractJson('Voici :\n```json\n{"characters":["Picsou"]}\n```')).toEqual({ characters: ["Picsou"] });
+    expect(extractJson("désolé")).toBeNull();
+    expect(extractJson("{cassé}")).toBeNull();
+  });
+
+  it("garde ce qui est juste et ignore le reste", () => {
+    const plan = readPlan({
+      kind: "poème",
+      characters: ["Picsou", 12, ""],
+      creators: ["Don Rosa", { name: "Vicar", role: "draw" }, { role: "write" }],
+      types: ["story", "cover", "vaisselle"],
+      from: 1999,
+      to: "1950",
+      in: "UK",
+      not_in: "France",
+      min_pages: -3,
+      sort: "longest",
+      number: 300,
+    });
+    expect(plan.kind).toBe("stories");
+    expect(plan.characters).toEqual(["Picsou"]);
+    expect(plan.creators).toEqual([
+      { name: "Don Rosa", role: "any" },
+      { name: "Vicar", role: "draw" },
+    ]);
+    expect(plan.types).toEqual(["n", "k", "c"]);
+    expect([plan.from, plan.to]).toEqual([1950, 1999]);
+    expect([plan.in, plan.notIn]).toEqual(["gb", null]);
+    expect(plan.pagesMin).toBeNull();
+    expect(plan.sort).toBe("pages");
+    expect(plan.number).toBe("300");
+  });
+
+  it("retrouve dans la question un nom mal recopié par le modèle", () => {
+    // Le modèle a déjà rendu « Vicar » avec deux lettres arabes.
+    expect(closestInQuestion("Geschichten mit Donald von Vicar", "Vic\u0627\u0631")).toBe("Vicar");
+    expect(closestInQuestion("les histoires de Romano Scarpa", "Romano Scarppa")).toBe("Romano Scarpa");
+    expect(closestInQuestion("les histoires longues", "Romano Scarpa")).toBeNull();
+  });
+
+  it("cherche les mots de l'assistant et ceux du lecteur, sans les noms ni les mots vides", () => {
+    const plan = readPlan({ plot: ["lemming", "vault key"], characters: ["Picsou"] });
+    expect(plotWords(plan, "un lemming avale la clé du coffre de Picsou")).toEqual(["lemming", "vault", "key", "avale", "coffre"]);
+  });
+
+  it("n'envoie que des questions bornées", () => {
+    expect(buildMessages({ task: "plan", q: "   " })).toBeNull();
+    expect(buildMessages({ task: "plan", q: "x".repeat(5000) })?.[1].content).toHaveLength(400);
+    expect(buildMessages({ task: "autre" as "plan", q: "bonjour" })).toBeNull();
   });
 });

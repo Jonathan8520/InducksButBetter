@@ -45,6 +45,7 @@ export const routes = {
   subseries: (code: string) => `/series/${enc(code)}`,
   publisher: (id: string) => `/publishers/${enc(id)}`,
   collection: () => "/collection",
+  ask: (q?: string) => (q ? `/ask?${new URLSearchParams({ q })}` : "/ask"),
   lab: () => "/lab",
   settings: () => "/settings",
   about: () => "/about",

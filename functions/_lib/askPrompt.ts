@@ -33,16 +33,16 @@ export interface AskRequest {
 }
 
 /** À changer quand une consigne change : les réponses gardées en cache portent ce numéro. */
-export const PROMPT_VERSION = 2;
+export const PROMPT_VERSION = 3;
 
 const PLAN = `You turn a question about Disney comics (ducks, mice) into a JSON object of search criteria for the I.N.D.U.C.K.S. database. The question can be in any language. Reply with the JSON object only.
 
 Fields (leave out every field the question does not call for):
 "kind": "stories" (default, any list of stories, even "the most reprinted" or "the longest") | "issue" (the user wants one numbered magazine issue) | "stats" (the answer is numbers, or a ranking of creators, characters, countries, years or publications)
-"characters": character names exactly as written in the question
+"characters": names of fictional characters exactly as written in the question (people who write or draw comics go in "creators")
 "creators": [{"name": full name, "role": "write" | "draw" | "any"}]
 "title": words of a story title the user quotes
-"plot": only when the user describes what happens in a story: 4 to 8 single English words a summary of that story would contain (concrete things, places, and a synonym when it helps, like "tibet" and "himalaya"), most distinctive first, no character names
+"plot": only when the user describes what happens in a story: 4 to 8 single English words a summary of that story would contain (concrete things, places and events, no abstract words, plus synonyms, like "ship" and "boat"), most distinctive first, no character names
 "plot_fr": the same words in French
 "types": any of "story", "cover", "strip", "illustration", "article", "game", "text"
 "from", "to": first and last year of first publication

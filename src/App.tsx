@@ -70,6 +70,7 @@ const SeriesList = page(() => import("./pages/Series").then((m) => ({ default: m
 const Series = page(() => import("./pages/Series").then((m) => ({ default: m.Series })));
 const Publisher = page(() => import("./pages/Series").then((m) => ({ default: m.Publisher })));
 const Collection = page(() => import("./pages/Collection"));
+const Ask = page(() => import("./pages/Ask"));
 const Lab = page(() => import("./pages/Lab"));
 const Settings = page(() => import("./pages/Settings"));
 const About = page(() => import("./pages/About"));
@@ -140,6 +141,7 @@ export default function App() {
             <Route path="/series/:code" element={<Series />} />
             <Route path="/publishers/:id" element={<Publisher />} />
             <Route path="/collection" element={<Collection />} />
+            <Route path="/ask" element={<Ask />} />
             <Route path="/lab" element={<Lab />} />
             <Route path="/settings" element={<Settings />} />
             <Route path="/about" element={<About />} />
