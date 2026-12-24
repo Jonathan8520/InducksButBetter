@@ -745,6 +745,20 @@ step("character_top", """
                                   ORDER BY CAST(total AS INTEGER) DESC) AS rn
         FROM s.inducks_statpersoncharacter
         WHERE charactercode IS NOT NULL AND personcode IS NOT NULL
+    ) WHERE rn <= 12""",
+    # Les totaux d'Inducks mêlent encreurs, scénaristes et couvertures : « qui a le plus dessiné
+    # Géo Trouvetou » y donnerait un studio d'encrage. Ici, un rôle à la fois, histoires et strips.
+    """
+    INSERT OR IGNORE INTO character_top
+    SELECT code, kind, rn, other, total FROM (
+        SELECT cs.code, CASE j.role WHEN 'a' THEN 'artist' ELSE 'writer' END AS kind,
+               j.personcode AS other, COUNT(DISTINCT cs.sid) AS total,
+               ROW_NUMBER() OVER (PARTITION BY cs.code, j.role
+                                  ORDER BY COUNT(DISTINCT cs.sid) DESC, j.personcode) AS rn
+        FROM character_story cs
+        JOIN story st ON st.sid = cs.sid AND st.kind IN ('n', 'k')
+        JOIN story_job j ON j.sid = cs.sid AND j.role IN ('a', 'w')
+        GROUP BY cs.code, j.role, j.personcode
     ) WHERE rn <= 12""")
 
 # --- Auteurs ------------------------------------------------------------------------------

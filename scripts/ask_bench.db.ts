@@ -11,7 +11,8 @@ export async function one<T>(sql: string, params: P[] = []): Promise<T | null> {
   return ((await rows<T>(sql, params))[0] ?? null) as T | null;
 }
 export async function query(sql: string, params: P[] = []) {
-  return { rows: await rows(sql, params) };
+  const found = await rows<Record<string, unknown>>(sql, params);
+  return { rows: found, columns: Object.keys(found[0] ?? {}) };
 }
 export const placeholders = (n: number) => Array.from({ length: n }, () => "?").join(", ");
 export async function fanOut<T>(build: (part: (string | number)[]) => { sql: string; params: P[] }, keys: (string | number)[]) {

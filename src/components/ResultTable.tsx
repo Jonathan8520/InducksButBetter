@@ -1,6 +1,7 @@
 import { Link } from "react-router-dom";
 import type { QueryResult } from "../db/client";
 import { routes } from "../lib/routes";
+import { formatNumber } from "../lib/format";
 
 export function cellText(v: unknown): string {
   if (v === null || v === undefined) return "";
@@ -18,8 +19,12 @@ function linkFor(col: string, v: unknown): string | null {
   return null;
 }
 
-/** Résultat d'une requête. Les colonnes de codes deviennent des liens vers les fiches. */
-export function ResultTable({ result }: { result: QueryResult }) {
+/**
+ * Résultat d'une requête. Les colonnes de codes deviennent des liens vers les fiches ; en mode
+ * `friendly` (page Demander), elles disparaissent et c'est le nom lui-même qui porte le lien.
+ */
+export function ResultTable({ result, friendly = false }: { result: QueryResult; friendly?: boolean }) {
+  if (friendly) return <FriendlyTable result={result} />;
   return (
     <div className="table-wrap lab__table">
       <table className="table table--dense">
@@ -57,3 +62,52 @@ export function ResultTable({ result }: { result: QueryResult }) {
     </div>
   );
 }
+
+const CODES = ["storycode", "issuecode", "publicationcode", "personcode", "charactercode"];
+
+function FriendlyTable({ result }: { result: QueryResult }) {
+  const shown = result.columns.filter((c) => !CODES.includes(c));
+  const columns = shown.length ? shown : result.columns;
+  const name = columns.find((c) => result.rows.some((r) => typeof r[c] === "string"));
+  // Une seule valeur : la réponse, en grand.
+  if (result.rows.length === 1 && columns.length === 1) return <p className="ask-figure">{pretty(result.rows[0][columns[0]])}</p>;
+  return (
+    <div className="table-wrap">
+      <table className="table ask-table">
+        <thead>
+          <tr>
+            {columns.map((c) => (
+              <th key={c} className={c === name ? undefined : "num"}>
+                {c.replace(/_/g, " ")}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {result.rows.map((r, i) => {
+            const code = CODES.find((c) => linkFor(c, r[c]));
+            const href = code ? linkFor(code, r[code]) : null;
+            return (
+              <tr key={i}>
+                {columns.map((c) => (
+                  <td key={c} className={c === name ? undefined : "num"}>
+                    {c === name && href ? (
+                      <Link className="link" to={href}>
+                        {pretty(r[c])}
+                      </Link>
+                    ) : (
+                      pretty(r[c], c)
+                    )}
+                  </td>
+                ))}
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** Milliers séparés, sauf pour une année. */
+const pretty = (v: unknown, column = "") => (typeof v === "number" && !/year|date|ann/i.test(column) ? formatNumber(v) : cellText(v));

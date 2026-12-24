@@ -130,6 +130,10 @@ export async function resolvePlan(plan: Plan, q: string): Promise<Resolved> {
   return { filters, characters, creators, unknown };
 }
 
+/** Codes déjà reconnus, donnés à l'assistant quand il doit écrire une requête. */
+export const sqlHints = (who: Resolved): string =>
+  [...who.characters.map((c) => `${c.name} = character ${c.code}`), ...who.creators.map((c) => `${c.name} = person ${c.code}`)].join("; ");
+
 /** Les mêmes critères, en adresse de la page Recherche (cf. readFilters dans pages/Search). */
 export function searchParams(f: SearchFilters): Record<string, string | undefined> {
   return {

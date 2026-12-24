@@ -121,6 +121,12 @@ def main() -> int:
     check("nom exact d'un personnage", bool(row) and row[0] == "GY", str(row))
     row = one("SELECT code FROM name_index WHERE norm = 'barks' AND kind = 'p' ORDER BY stories DESC")
     check("nom de famille d'un auteur", bool(row) and row[0] == "CB", str(row))
+    # Classement par rôle, comparé au même compte refait à la main.
+    row = one("SELECT other, total FROM character_top WHERE code = 'GY' AND kind = 'artist' AND rank = 1")
+    ref = one("SELECT j.personcode, COUNT(DISTINCT x.sid) AS n FROM story_char c JOIN story x ON x.sid = c.sid "
+              "JOIN story_job j ON j.sid = c.sid AND j.role = 'a' "
+              "WHERE c.charactercode = 'GY' AND x.kind IN ('n', 'k') GROUP BY 1 ORDER BY n DESC LIMIT 1")
+    check("premier dessinateur d'un personnage", bool(row) and tuple(row) == tuple(ref), str(tuple(row or ())))
     row = one("SELECT m.title, m.chars, m.text FROM fts_desc f JOIN story_memory m ON m.rank = f.rowid "
               "WHERE fts_desc MATCH '\"flipism\"' ORDER BY m.rank LIMIT 1")
     check("histoire retrouvée par son résumé", bool(row) and row[0] == "Flip Decision" and "|DD|" in row[1] and bool(row[2]), str(row)[:80])

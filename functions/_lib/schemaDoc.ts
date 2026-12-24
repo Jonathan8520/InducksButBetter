@@ -11,7 +11,7 @@ story_pick(n INTEGER PK, storycode) -- the 3000 most printed illustrated stories
 issue_latest(countrycode, date, issuecode, publicationcode, number, title, img, stories, ptitle, PK(countrycode, date, issuecode)) -- 80 latest issues per country, cheap for "recent releases"
 story_code(code, sid) -- lower-case storycodes without spaces, e.g. 'wos386-02'
 story_pub(sid, date, issuecode, pos, title, lang, part) PK(sid, date, issuecode, pos) -- every printing of a story
-story_country(countrycode, sid, first) PK(countrycode, sid) -- countries where a story was printed, with first date there
+story_country(countrycode, sid, first TEXT) PK(countrycode, sid) -- countries where a story was printed; first = date of its first printing there, 'YYYY-MM-DD'
 story_job(sid, personcode, role) PK(sid, personcode, role)
 story_char(sid, charactercode, n, comment) PK(sid, charactercode)
 story_desc(sid, lang, text) PK(sid, lang)
@@ -23,8 +23,8 @@ subseries_story(code, date, sid) PK(code, date, sid)
 character(code PK, name, official, onetime, heroonly, comment, stories, first, last, first_sid, years "stories per year: 1947:3,1948:12,…")
 character_name(code, lang, name, preferred, comment) -- localized names: e.g. code 'US' is Uncle Scrooge, 'Picsou' in fr
 character_alias(code, name)
-character_story(code, date, sid) PK(code, date, sid) -- stories in which a character appears
-character_top(code, kind 'co'|'creator', rank, other, total)
+character_story(code, date, sid, kind) PK(code, date, sid) -- stories in which a character appears; the character code column is named code; kind as in story
+character_top(code, kind, rank, other, total) -- precomputed top lists for a character. kind 'artist' / 'writer': other = person code, who drew / wrote most of its stories (strips included, covers not); kind 'co': other = character code, most often with it. rank 1 = first
 universe(code PK, comment, characters)
 universe_name(code, lang, name)
 universe_character(universe, stories, code)
@@ -34,10 +34,10 @@ publication_label(code PK, title, countrycode, issues)
 person(code PK, name, nationality, official, birthname, born, bornplace, died, diedplace, comment, fake, stories, first, last, roles "role:count;…", indexed, years "stories per year: 1947:3,1948:12,…")
 person_alias(code, name)
 person_url(code, site, url)
-person_story(code, date, sid, roles) PK(code, date, sid) -- stories of a creator, roles like 'pwai'
-person_top(code, kind 'character'|'co', rank, other, total)
+person_story(code, date, sid, roles, kind) PK(code, date, sid) -- stories of a creator; the person code column is named code; roles contains letters among p w a i (r = only mentioned); kind as in story
+person_top(code, kind, rank, other, total) -- precomputed top lists for a person. kind 'character': other = character code; kind 'co': other = person code, most frequent collaborators. rank 1 = first
 person_issue(code, job, date, issuecode) -- job i=indexer t=translator l=letterer c=colorist
-country(code PK, name, lang, publications, issues, stories)
+country(code PK, name, lang, publications, issues, stories) -- counts are precomputed
 country_name(code, lang, name)
 publication(code PK e.g. 'fr/PM', countrycode, lang, title, size, comment, circulation, fake, issues, first, last, img, title_norm)
 publication_name(code, name)

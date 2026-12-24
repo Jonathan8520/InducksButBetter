@@ -107,7 +107,7 @@ dans le navigateur (`src/data/ask.ts`), donc une histoire affichée existe toujo
 Deux tables servent ces questions en peu de lectures : `name_index` (un nom exact, dans toutes les
 langues) et `story_memory` (de quoi départager des candidates, rangées par popularité).
 
-**Mesurer avant de changer** : `scripts/ask_bench.ts` pose 46 questions dont la réponse est connue, avec les
+**Mesurer avant de changer** : `scripts/ask_bench.ts` pose 54 questions dont la réponse est connue, avec les
 vraies fonctions du site et le vrai service.
 
 ```bash

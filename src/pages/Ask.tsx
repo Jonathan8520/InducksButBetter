@@ -17,7 +17,7 @@ import { InducksText } from "../components/InducksText";
 import { ButtonLink } from "../components/ui/Button";
 import { Cover } from "../components/ui/Media";
 import { Empty, Spinner } from "../components/ui/States";
-import { answerQuestion, searchParams, type Answer, type Resolved, type Stage } from "../data/ask";
+import { answerQuestion, searchParams, sqlHints, type Answer, type Resolved, type Stage } from "../data/ask";
 import { askSql } from "../data/askSql";
 import { omniSearch } from "../data/omni";
 import { searchStories, hasCriteria, type SearchFilters } from "../data/search";
@@ -124,7 +124,7 @@ function BestStory({ sid }: { sid: number }) {
 
 function StatsAnswer({ q, who }: { q: string; who: Resolved }) {
   const { t } = useTranslation();
-  const hints = [...who.characters.map((c) => `${c.name} = character ${c.code}`), ...who.creators.map((c) => `${c.name} = person ${c.code}`)].join("; ");
+  const hints = sqlHints(who);
   const res = useQuery({
     queryKey: ["ask-sql", q, hints],
     queryFn: ({ signal }) => askSql(q, { hints, signal }),
@@ -135,14 +135,14 @@ function StatsAnswer({ q, who }: { q: string; who: Resolved }) {
   const a = res.data;
   if (!a?.result?.rows.length) {
     return (
-      <Empty title={t("ask.noStats")} action={a && <ButtonLink to={`${routes.lab()}?sql=${encodeURIComponent(a.sql)}`}>{t("ask.openLab")}</ButtonLink>}>
+      <Empty title={t("ask.noStats")} action={a && <ButtonLink to={`${routes.lab()}?sql=${encodeURIComponent(a.sql)}`}>{t("ask.openLab").replace(/^./, (c) => c.toUpperCase())}</ButtonLink>}>
         {t("ask.noStatsHint")}
       </Empty>
     );
   }
   return (
     <div className="ask-stats">
-      <ResultTable result={a.result} />
+      <ResultTable result={a.result} friendly />
       <p className="muted ask-stats__note">
         {t("ask.checkSql")}{" "}
         <Link className="link" to={`${routes.lab()}?sql=${encodeURIComponent(a.sql)}`}>

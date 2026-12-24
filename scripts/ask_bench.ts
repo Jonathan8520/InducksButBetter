@@ -1,11 +1,12 @@
 /**
- * Banc d'essai de l'assistant (cf. ask_bench.config.ts) : 46 questions dont la bonne réponse
+ * Banc d'essai de l'assistant (cf. ask_bench.config.ts) : 54 questions dont la bonne réponse
  * est connue. « réglage » a servi à écrire les consignes ; « contrôle » n'y a pas servi, et
  * c'est son résultat qui compte. Une question est réussie quand :
  *   - liste     : au moins 90 % des histoires rendues sont justes, et il n'en manque pas ;
  *   - souvenir  : l'histoire décrite est dans les trois premières ;
  *   - numéro    : le bon numéro est en tête ;
- *   - chiffres  : la question est reconnue comme telle.
+ *   - chiffres  : la requête écrite par l'assistant donne le bon nom ou le bon chiffre en première
+ *                 ligne (ou dans la ligne `row`), d'après une requête de référence écrite à la main.
  */
 import { expect, test, vi } from "vitest";
 import { rows } from "./ask_bench.db";
@@ -33,10 +34,12 @@ type Case =
   | { q: string; where: string; top?: string }
   | { q: string; story: string[] }
   | { q: string; issue: string }
-  | { q: string; stats: true };
+  | { q: string; stats: string; row?: string };
 
 /** « Histoires » : histoires et strips. Une question qui dit « strips » ou « couvertures » ne veut qu'eux. */
 const STORIES = "x.kind IN ('n','k')";
+const topArtist = (code: string) =>
+  `SELECT p.name FROM story_char c JOIN story x ON x.sid=c.sid JOIN story_job j ON j.sid=c.sid AND j.role='a' JOIN person_label p ON p.code=j.personcode WHERE c.charactercode='${code}' AND ${STORIES} GROUP BY p.code ORDER BY COUNT(DISTINCT x.sid) DESC LIMIT 1`;
 
 const TUNING: Case[] = [
   { q: "Les histoires de Don Rosa jamais publiées en France", where: `${STORIES} AND x.sid IN (${by("DR")}) AND x.sid NOT IN (${inCountry("fr")})` },
@@ -63,6 +66,12 @@ const TUNING: Case[] = [
   { q: "the duck story about the golden helmet and who owns North America", story: ["W OS  408-02"] },
   { q: "Picsou Magazine 300", issue: "fr/PM  300" },
   { q: "Topolino numero 1500", issue: "it/TL 1500" },
+  { q: "les dix personnages les plus fréquents chez Carl Barks", stats: "Donald Duck" },
+  { q: "quel pays a publié le plus de numéros ?", stats: "39748" },
+  { q: "combien d'histoires Don Rosa a-t-il dessinées ?", stats: "SELECT COUNT(DISTINCT x.sid) FROM story x JOIN story_job j ON j.sid=x.sid WHERE j.personcode='DR' AND j.role='a' AND x.kind IN ('n','k')" },
+  { q: "qui a dessiné le plus d'histoires avec Géo Trouvetou ?", stats: topArtist("GY") },
+  { q: "How many stories were first published each year in Italy?", stats: "SELECT COUNT(*) FROM story_country WHERE countrycode='it' AND first LIKE '1990%'", row: "1990" },
+  { q: "avec qui Cavazzano a-t-il le plus travaillé ?", stats: "SELECT p.name FROM person_top t JOIN person_label p ON p.code = t.other WHERE t.code='GCa' AND t.kind='co' AND t.rank=1" },
 ];
 
 const CONTROL: Case[] = [
@@ -86,15 +95,27 @@ const CONTROL: Case[] = [
   { q: "Lustiges Taschenbuch 100", issue: "de/LTB 100" },
   { q: "le tout premier numéro du Journal de Mickey de 1952", issue: "fr/JM    1" },
   { q: "Uncle Scrooge #285", issue: "us/US  285" },
-  { q: "qui a dessiné le plus d'histoires avec Géo Trouvetou ?", stats: true },
-  { q: "How many stories were first published each year in Italy?", stats: true },
+  { q: "quel dessinateur a le plus dessiné Miss Tick ?", stats: topArtist("MDS") },
+  { q: "How many issues were published in Italy in 1990?", stats: "SELECT COUNT(*) FROM issue WHERE countrycode='it' AND date LIKE '1990%'" },
+  { q: "how many stories did Rodolfo Cimino write?", stats: "SELECT COUNT(DISTINCT x.sid) FROM story x JOIN story_job j ON j.sid=x.sid WHERE j.personcode='RCi' AND j.role='w' AND x.kind IN ('n','k')" },
+  { q: "quali personaggi compaiono di più nelle storie di Romano Scarpa?", stats: "SELECT c.name FROM person_top t JOIN character c ON c.code = t.other WHERE t.code='RSc' AND t.kind='character' AND t.rank=1" },
 ];
+
+const { sqlHints } = await import("../src/data/ask");
 
 async function grade(c: Case): Promise<{ ok: boolean; note: string }> {
   const { answerQuestion } = await import("../src/data/ask");
   const { searchAllSids } = await import("../src/data/search");
   const a = await answerQuestion(c.q);
-  if ("stats" in c) return { ok: a.type === "stats", note: a.type };
+  if ("stats" in c) {
+    if (a.type !== "stats") return { ok: false, note: a.type };
+    const want = c.stats.startsWith("SELECT") ? String(Object.values((await rows<Record<string, unknown>>(c.stats))[0])[0]) : c.stats;
+    const { askSql } = await import("../src/data/askSql");
+    const got = await askSql(c.q, { hints: sqlHints(a.resolved) });
+    const found = got?.result?.rows ?? [];
+    const first = Object.values((c.row ? found.find((r) => Object.values(r).map(String).includes(c.row!)) : found[0]) ?? {}).map(String);
+    return { ok: first.includes(want), note: `${first.join(", ") || got?.error || "rien"} (attendu : ${want})` };
+  }
   if ("issue" in c) return { ok: a.type === "issues" && a.issues[0]?.issuecode === c.issue, note: a.type === "issues" ? (a.issues[0]?.issuecode ?? "aucun") : a.type };
   if ("story" in c) {
     const sids = a.type === "memory" || a.type === "stories" ? a.sids : [];
