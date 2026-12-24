@@ -46,14 +46,13 @@ const MANIFEST_URL =
   `${import.meta.env.BASE_URL.replace(/\/?$/, "/")}db/manifest.json`;
 
 /**
- * Téléphones et appareils à peu de mémoire : deux workers et des caches plus petits. Les
+ * Téléphones et appareils à peu de mémoire : moins de workers, et des caches plus petits. Les
  * tranches restent dans le cache HTTP du navigateur, une relecture ne coûte qu'une
- * décompression.
+ * décompression. Les workers attendent surtout le réseau : trois sur un téléphone ne le fatiguent pas.
  */
-const MODEST =
-  ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8) <= 4 ||
-  (typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches);
-const POOL_SIZE = MODEST ? 2 : Math.max(2, Math.min(4, (navigator.hardwareConcurrency || 4) - 1));
+const LITTLE_MEMORY = ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8) <= 4;
+const MODEST = LITTLE_MEMORY || (typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches);
+const POOL_SIZE = LITTLE_MEMORY ? 2 : MODEST ? 3 : Math.max(2, Math.min(4, (navigator.hardwareConcurrency || 4) - 1));
 const CACHE_BYTES = (MODEST ? 16 : 48) * 1024 * 1024;
 
 let nextId = 1;
@@ -168,10 +167,12 @@ async function queryOnce<T = Row>(
 ): Promise<QueryResult<T>> {
   ensurePool();
   await manifestPromise;
+  // Compté dès le choix, avant d'attendre que le worker soit prêt : des requêtes lancées ensemble
+  // choisiraient sinon toutes le même, et passeraient une par une.
   const slot = pick();
-  await slot.ready;
   slot.busy++;
   try {
+    await slot.ready;
     const res = await send<QueryResponse>(slot, {
       type: "query",
       sql,

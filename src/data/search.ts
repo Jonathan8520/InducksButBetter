@@ -6,6 +6,10 @@
  * en fait l'intersection, puis filtre et trie sur `story_search`, une table étroite où une
  * page de 4 Ko contient une centaine d'histoires. Sans critère sélectif, la recherche
  * parcourt directement l'index de dates.
+ *
+ * Avec un auteur ou un personnage, sa propre liste porte déjà la date, le type et le nombre de
+ * parutions, d'un seul tenant : elle remplace `story_search`, où ses histoires sont éparpillées
+ * (3 tranches à lire au lieu de 35 pour Cavazzano). Seul le nombre de pages n'y est pas.
  */
 import { one, rows, type Param } from "../db/client";
 import { ftsWords } from "../lib/text";
@@ -47,7 +51,7 @@ const NEVER_IN = "NOT EXISTS (SELECT 1 FROM story_country x WHERE x.countrycode 
 
 export const countryList = (codes: string | undefined): string[] => (codes ?? "").split(",").filter(Boolean);
 
-function build(f: SearchFilters) {
+export function build(f: SearchFilters) {
   const ctes: string[] = [];
   const sources: string[] = [];
   const params: Param[] = [];
@@ -67,7 +71,18 @@ function build(f: SearchFilters) {
     sources.push("c_text");
   }
 
+  // La table où lire et trier : la liste du premier auteur, sinon du premier personnage.
+  const paged = Boolean(f.pagesMin || f.pagesMax || f.sort === "pages");
+  const lead = paged ? null : f.creators?.length ? "person_story" : f.characters?.length ? "character_story" : null;
+  const where: string[] = [];
+  const whereParams: Param[] = [];
+
   (f.characters ?? []).forEach((code, i) => {
+    if (lead === "character_story" && i === 0) {
+      where.push("s.code = ?");
+      whereParams.push(code);
+      return;
+    }
     ctes.push(`c_char${i} AS (SELECT sid FROM character_story WHERE code = ?)`);
     params.push(code);
     sources.push(`c_char${i}`);
@@ -78,6 +93,11 @@ function build(f: SearchFilters) {
     let roleSql = " AND roles GLOB '*[pwai]*'";
     if (p.role === "write") roleSql = " AND (roles LIKE '%p%' OR roles LIKE '%w%')";
     if (p.role === "draw") roleSql = " AND (roles LIKE '%a%' OR roles LIKE '%i%')";
+    if (lead === "person_story" && i === 0) {
+      where.push(`s.code = ?${roleSql.replace(/\broles\b/g, "s.roles")}`);
+      whereParams.push(p.code);
+      return;
+    }
     ctes.push(`c_person${i} AS (SELECT sid FROM person_story WHERE code = ?${roleSql})`);
     params.push(p.code);
     sources.push(`c_person${i}`);
@@ -89,8 +109,6 @@ function build(f: SearchFilters) {
     sources.push(`c_country${i}`);
   });
 
-  const where: string[] = [];
-  const whereParams: Param[] = [];
   if (sources.length) {
     ctes.push(`cand AS (${sources.map((s) => `SELECT sid FROM ${s}`).join(" INTERSECT ")})`);
     where.push("s.sid IN (SELECT sid FROM cand)");
@@ -123,23 +141,24 @@ function build(f: SearchFilters) {
   const sort = f.sort ?? "pubs";
   // Les dates inconnues (« ? ») vont à la fin. Sans critère sélectif, la liste entière se lit dans
   // l'index des dates : elles en sont alors écartées, pour ne pas trier toute la base.
-  if (sort === "date_desc" && !sources.length) where.push("s.date < ':'");
+  const narrowed = sources.length > 0 || lead !== null;
+  if (sort === "date_desc" && !narrowed) where.push("s.date < ':'");
   const order = {
     pubs: "s.pubs DESC, s.sid",
     date_asc: "CASE WHEN s.date IS NULL OR s.date = '' THEN 1 ELSE 0 END, s.date, s.sid",
-    date_desc: sources.length ? "CASE WHEN s.date < ':' AND s.date <> '' THEN 0 ELSE 1 END, s.date DESC, s.sid" : "s.date DESC, s.sid",
+    date_desc: narrowed ? "CASE WHEN s.date < ':' AND s.date <> '' THEN 0 ELSE 1 END, s.date DESC, s.sid" : "s.date DESC, s.sid",
     pages: "s.pages DESC, s.sid",
   }[sort];
 
   const withSql = ctes.length ? `WITH ${ctes.join(",\n")}\n` : "";
   const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
-  return { withSql, whereSql, order, params: [...params, ...whereParams] };
+  return { withSql, from: `${lead ?? "story_search"} s`, whereSql, order, params: [...params, ...whereParams] };
 }
 
 /** Les histoires qui répondent aux critères, en table `hits(sid)` à réutiliser dans une requête. */
 export function hits(f: SearchFilters): { withSql: string; params: Param[] } {
-  const { withSql, whereSql, params } = build(f);
-  return { withSql: `${withSql ? `${withSql.trimEnd()},` : "WITH"} hits AS (SELECT s.sid FROM story_search s ${whereSql})`, params };
+  const { withSql, from, whereSql, params } = build(f);
+  return { withSql: `${withSql ? `${withSql.trimEnd()},` : "WITH"} hits AS (SELECT s.sid FROM ${from} ${whereSql})`, params };
 }
 
 export function hasCriteria(f: SearchFilters): boolean {
@@ -182,14 +201,14 @@ export async function keepMatching(sids: number[], f: Pick<SearchFilters, "kinds
 }
 
 export async function searchStories(f: SearchFilters, offset: number, limit: number): Promise<SearchPage> {
-  const { withSql, whereSql, order, params } = build(f);
+  const { withSql, from, whereSql, order, params } = build(f);
   const [page, count] = await Promise.all([
     rows<{ sid: number }>(
-      `${withSql}SELECT s.sid FROM story_search s ${whereSql} ORDER BY ${order} LIMIT ? OFFSET ?`,
+      `${withSql}SELECT s.sid FROM ${from} ${whereSql} ORDER BY ${order} LIMIT ? OFFSET ?`,
       [...params, limit, offset],
     ),
     one<{ n: number }>(
-      `${withSql}SELECT COUNT(*) AS n FROM (SELECT 1 FROM story_search s ${whereSql} LIMIT ${COUNT_CAP + 1})`,
+      `${withSql}SELECT COUNT(*) AS n FROM (SELECT 1 FROM ${from} ${whereSql} LIMIT ${COUNT_CAP + 1})`,
       params,
     ),
   ]);

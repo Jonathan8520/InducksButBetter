@@ -6,7 +6,7 @@
  * base : retrouver les noms, chercher dans les résumés, vérifier les titres devinés. Une
  * histoire affichée existe donc toujours, et le visiteur voit et corrige les critères.
  */
-import { placeholders, rows } from "../db/client";
+import { fanOut, placeholders, rows } from "../db/client";
 import { ask, extractJson } from "../lib/ai";
 import { ftsTrigram, ftsWords, nameKey, norm, SMALL } from "../lib/text";
 import { exactStoryCode, issues as issuesIn, issuesByName, issuesOf, issueYear, publicationsByName, REAL_NAME, sameTitle, splitNumber, type IssueHit, type PublicationHit } from "./omni";
@@ -246,7 +246,8 @@ export async function rememberStory(q: string, plan: Plan, who: Resolved, titles
     .map((x) => x.rank);
   const shortlist = await respecting(who.filters, likely);
   if (!shortlist.length) return { sids: [], best: 0 };
-  const facts = await rows<Memory>(`SELECT * FROM story_memory WHERE rank IN (${placeholders(shortlist.length)})`, shortlist);
+  // Vingt lignes éparpillées dans la base : chaque lecteur en prend une part.
+  const facts = await fanOut<Memory>((part) => ({ sql: `SELECT * FROM story_memory WHERE rank IN (${placeholders(part.length)})`, params: part }), shortlist);
   const ranked = facts
     .map((r) => {
       let s = (score.get(r.rank) ?? 0) + 1.3 * Math.log(1 + (r.pubs ?? 0));
@@ -382,14 +383,24 @@ export async function answerQuestion(q: string, signal?: AbortSignal, onStage?: 
     if (issues) return issues;
   }
   // Un nom, un titre, « Don Rosa jamais publié en France » : le site sait lire cela tout seul,
-  // tout de suite, et la question ne part nulle part.
-  const alone = (await exactPage(q)) ?? (await answerAlone(q, true)) ?? (await exactTitle(q));
+  // tout de suite, et la question ne part nulle part. Une phrase de sept mots ou plus que le site ne
+  // comprend pas part à l'IA sans attendre de savoir si c'était un titre.
+  const page = await exactPage(q);
+  if (page) return page;
+  const titled = exactTitle(q);
+  titled.catch(() => {});
+  const alone = await answerAlone(q, true);
   if (alone) return alone;
-  // Une longue phrase est sans doute un souvenir : les titres se demandent en même temps que les
-  // critères, pour ne pas attendre deux fois.
-  const early = q.split(/\s+/).length >= 7 ? recallTitles(q, signal) : null;
+  // Une longue phrase est sans doute un souvenir : les critères et les titres se demandent en même
+  // temps, et pendant qu'on vérifie qu'elle n'est pas un titre entier. Une seule attente au lieu de trois.
+  const long = q.split(/\s+/).length >= 7;
+  const early = long ? recallTitles(q, signal) : null;
+  const asked = long ? makePlan(q, signal) : null;
   early?.catch(() => {});
-  const plan = await makePlan(q, signal);
+  asked?.catch(() => {});
+  const title = await titled;
+  if (title) return title;
+  const plan = await (asked ?? makePlan(q, signal));
   onStage?.("searching");
   const { publication, number, from } = plan;
   if (publication && number) {
@@ -631,10 +642,14 @@ async function exactTitle(q: string): Promise<Answer | null> {
   const telling = ftsWords(q, false);
   // « Histoire de pirates » est un titre, mais surtout une demande.
   if (words.length < 2 || !telling || /^(?:histoires?|stor(?:y|ies|ia|ie)|geschichten?|historias?|verhal\w*)$/.test(words[0])) return null;
+  // Quatre mots longs suffisent à trouver un long titre, et chacun coûte une lecture ; les noms des
+  // héros, partout, sont les plus lourds à lire et n'aident pas.
+  const all = telling.split(" ");
+  const rare = all.filter((w) => !HEROES.has(w.slice(1, -1))).sort((a, b) => b.length - a.length).slice(0, 4);
   const likely = await rows<{ sid: number }>(
     `SELECT r.sid FROM (SELECT rowid FROM fts_story WHERE fts_story MATCH ? ORDER BY rowid LIMIT 15) t
      JOIN story_rank r ON r.rank = t.rowid ORDER BY t.rowid`,
-    [telling],
+    [all.length > 4 && rare.length > 2 ? rare.join(" ") : telling],
   );
   if (!likely.length) return null;
   const sids = likely.map((x) => x.sid);
