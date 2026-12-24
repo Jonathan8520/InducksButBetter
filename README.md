@@ -121,7 +121,7 @@ IBB_DB=data/inducks.sqlite pnpm exec vitest run --config scripts/ask_bench.confi
 ASK_MODEL=plan:@cf/zai-org/glm-4.7-flash IBB_DB=… pnpm exec vitest run --config scripts/ask_bench.config.ts
 ```
 
-Relevé du 24 décembre 2026 : 27 sur 30 pour les questions qui ont servi au réglage, 22 sur 24 pour celles du
+Relevé du 24 décembre 2026 : 28 sur 30 pour les questions qui ont servi au réglage, 22 sur 24 pour celles du
 contrôle (relues en cours de route, donc plus tout à fait neutres), et 12 sur 14 pour des questions neuves posées une
 seule fois. Une question jamais posée prend 2,8 s en temps médian. L'ancien assistant, qui écrivait tout en SQL,
 réussissait 9 des 24 premières questions, avec un corrigé un peu différent. Le point faible reste l'histoire racontée de
