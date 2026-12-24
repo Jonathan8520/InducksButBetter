@@ -43,7 +43,7 @@ const CACHE_SECONDS = 7 * 24 * 3600;
 /** Une vraie demande tient en quelques Ko (la plus longue : 14 résumés à relire). */
 const MAX_BODY = 20_000;
 /** Patience par modèle (ms) : un modèle muet laisse sa chance au suivant. */
-const PATIENCE_MS: Record<AskTask, number> = { plan: 8_000, recall: 8_000, pick: 7_000, sql: 15_000 };
+const PATIENCE_MS: Record<AskTask, number> = { plan: 11_000, recall: 9_000, pick: 9_000, sql: 18_000 };
 
 const json = (body: unknown, status = 200, cache = "no-store") =>
   new Response(JSON.stringify(body), {

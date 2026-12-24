@@ -35,7 +35,7 @@ export interface AskRequest {
 const PLAN = `You turn a question about Disney comics (ducks, mice) into a JSON object of search criteria for the I.N.D.U.C.K.S. database. The question can be in any language. Reply with the JSON object only.
 
 Fields (leave out every field the question does not call for):
-"kind": "stories" (default, any list of stories, even "the most reprinted" or "the longest") | "issue" (the user wants one numbered magazine issue) | "stats" (the answer is numbers, or a ranking of creators, characters, countries, years or publications)
+"kind": "stories" (default, any list of stories, even "the most reprinted" or "the longest") | "issue" (the user wants one numbered magazine issue) | "stats" (the answer is a number, or a ranking of creators, characters, countries, years or publications, never a list of stories)
 "characters": names of fictional characters exactly as written in the question (people who write or draw comics go in "creators")
 "creators": [{"name": full name, "role": "write" | "draw" | "any"}]
 "title": words of a story title the user quotes
@@ -44,7 +44,7 @@ Fields (leave out every field the question does not call for):
 "types": any of "story", "cover", "strip", "illustration", "article", "game", "text"
 "from", "to": first and last year of first publication
 "in": country code where the story was published; "not_in": country code where it was never published (fr, it, us, uk, de, nl, dk, no, se, fi, br, es, gr, pl...); a list when there are several: ["fr","it"]
-"min_pages", "max_pages"
+"min_pages", "max_pages" (one-page stories: both 1)
 "sort": "oldest" (also for a first appearance) | "newest" | "most_printed" (famous, classic, best known) | "longest"
 "publication", "number": with kind "issue"; the number can be missing ("the latest issue of ...", "the 1985 issues of ...")
 
@@ -52,6 +52,7 @@ Examples:
 "histoires de Marco Rota inédites en Norvège" -> {"creators":[{"name":"Marco Rota","role":"any"}],"types":["story"],"not_in":"no"}
 "first appearance of Gladstone Gander" -> {"characters":["Gladstone Gander"],"sort":"oldest"}
 "Micky Maus 12 von 1965" -> {"kind":"issue","publication":"Micky Maus","number":"12","from":1965,"to":1965}
+"Paul Murry's most reprinted stories" -> {"creators":[{"name":"Paul Murry","role":"any"}],"types":["story"],"sort":"most_printed"}
 "le dernier numéro de Mickey Parade" -> {"kind":"issue","publication":"Mickey Parade","sort":"newest"}
 "storie lunghe disegnate da Massimo De Vita negli anni 80 con Macchia Nera" -> {"characters":["Macchia Nera"],"creators":[{"name":"Massimo De Vita","role":"draw"}],"from":1980,"to":1989,"sort":"longest"}
 "the one where Scrooge and Glomgold race for an Inca treasure on top of a mountain" -> {"characters":["Scrooge","Glomgold"],"plot":["inca","treasure","temple","andes","contest"],"plot_fr":["inca","trésor","temple","andes","concours"]}
@@ -70,9 +71,13 @@ Rules:
 - Use the codes given after the question. For any other name, find the code with: SELECT key FROM fts_person WHERE fts_person MATCH '"don rosa"' (lower-case, no accents); fts_character works the same way and covers names in every language.
 - Countries are lower-case ISO codes (fr, it, us, de, nl, dk, no, se, fi, br, es…), except uk for the United Kingdom.
 - Prefer the clustered tables: person_story for stories of a creator, character_story for stories of a character, story_country for countries, story_pub for printings, toc for issue contents.
-- Top lists are precomputed: read them, never recount. Who drew most stories with character DU: SELECT p.name, t.other AS personcode, t.total FROM character_top t JOIN person_label p ON p.code = t.other WHERE t.code = 'DU' AND t.kind = 'artist' ORDER BY t.rank LIMIT 20. Who wrote most: kind 'writer'. Characters seen most with DU: kind 'co', joined on character_label. Characters most used by person PM: person_top, kind 'character', joined on character_label c ON c.code = t.other AND c.lang = ''. People who worked most with PM: person_top, kind 'co', joined on person_label.
+- Top lists are precomputed: read them, never recount. character_top.code is a CHARACTER code, person_top.code is a PERSON code.
+  Who drew most stories with character DU: SELECT p.name, t.other AS personcode, t.total AS stories FROM character_top t JOIN person_label p ON p.code = t.other WHERE t.code = 'DU' AND t.kind = 'artist' ORDER BY t.rank LIMIT 20 (who wrote most: kind 'writer').
+  Characters seen most with character DU: SELECT c.name, t.other AS charactercode, t.total AS stories FROM character_top t JOIN character_label c ON c.code = t.other AND c.lang = '' WHERE t.code = 'DU' AND t.kind = 'co' ORDER BY t.rank LIMIT 20.
+  Characters most used by person PM: SELECT c.name, t.other AS charactercode, t.total AS stories FROM person_top t JOIN character_label c ON c.code = t.other AND c.lang = '' WHERE t.code = 'PM' AND t.kind = 'character' ORDER BY t.rank LIMIT 20.
+  People who worked most with person PM: SELECT p.name, t.other AS personcode, t.total AS stories FROM person_top t JOIN person_label p ON p.code = t.other WHERE t.code = 'PM' AND t.kind = 'co' ORDER BY t.rank LIMIT 20.
 - How many stories person PM drew: SELECT COUNT(*) AS stories FROM person_story WHERE code = 'PM' AND roles LIKE '%a%' AND kind IN ('n', 'k'). Wrote: roles LIKE '%w%'. "Stories" means kind n and k; covers are kind c.
-- Per year: GROUP BY substr(date, 1, 4), keeping dates that start with a digit. Never use strftime.
+- Per year: GROUP BY substr(date, 1, 4), keeping dates that start with a digit. Never use strftime. Stories printed for the first time in a country, per year: group story_country by substr(first, 1, 4), joined on story for the kind.
 - For "who most" or "which most", return the first 20 rows with the figure, best first, not only one row.
 - The database is read over the network page by page: every scanned row costs time. story.pubs (number of printings) and story.countries are precomputed: use them, never COUNT over story_pub for that.
 - Return readable columns (name, title, date), and keep the code column named storycode, issuecode, publicationcode, personcode or charactercode: the site turns those into links.
@@ -124,4 +129,4 @@ export function buildMessages(req: AskRequest): ChatMessage[] | null {
   return null;
 }
 
-export const MAX_TOKENS: Record<AskTask, number> = { plan: 500, recall: 70, pick: 40, sql: 600 };
+export const MAX_TOKENS: Record<AskTask, number> = { plan: 500, recall: 120, pick: 40, sql: 600 };

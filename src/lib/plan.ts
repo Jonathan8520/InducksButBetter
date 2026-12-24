@@ -161,7 +161,7 @@ export function plotWords(plan: Plan, q: string, names: string[] = []): string[]
   const stems = new Set<string>();
   return [...tidy(plan.plot), ...tidy([q]).filter((w) => w.length >= 4)]
     .filter((w) => !cast.has(w) && !stems.has(stem(w)) && stems.add(stem(w)))
-    .slice(0, 18);
+    .slice(0, 16);
 }
 
 /** Radical simple : « eggs » trouve « egg », « mining » trouve « mine ». */

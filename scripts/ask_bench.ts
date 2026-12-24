@@ -70,13 +70,13 @@ const TUNING: Case[] = [
   { q: "quel pays a publié le plus de numéros ?", stats: "39748" },
   { q: "combien d'histoires Don Rosa a-t-il dessinées ?", stats: "SELECT COUNT(DISTINCT x.sid) FROM story x JOIN story_job j ON j.sid=x.sid WHERE j.personcode='DR' AND j.role='a' AND x.kind IN ('n','k')" },
   { q: "qui a dessiné le plus d'histoires avec Géo Trouvetou ?", stats: topArtist("GY") },
-  { q: "How many stories were first published each year in Italy?", stats: "SELECT COUNT(*) FROM story_country WHERE countrycode='it' AND first LIKE '1990%'", row: "1990" },
+  { q: "How many stories were first published each year in Italy?", stats: `SELECT COUNT(*) FROM story_country f JOIN story x ON x.sid=f.sid WHERE f.countrycode='it' AND f.first LIKE '1990%' AND ${STORIES}`, row: "1990" },
   { q: "avec qui Cavazzano a-t-il le plus travaillé ?", stats: "SELECT p.name FROM person_top t JOIN person_label p ON p.code = t.other WHERE t.code='GCa' AND t.kind='co' AND t.rank=1" },
 ];
 
 const CONTROL: Case[] = [
   { q: "Quelles histoires de Vicar sont parues au Brésil mais jamais en France ?", where: `${STORIES} AND x.sid IN (${by("VR")}) AND x.sid IN (${inCountry("br")}) AND x.sid NOT IN (${inCountry("fr")})` },
-  { q: "Donald Duck strips drawn by Al Taliaferro before 1940", where: `x.kind='k' AND x.sid IN (${by("AT", "ai")}) AND x.date<'1940'` },
+  { q: "Donald Duck strips drawn by Al Taliaferro before 1940", where: `x.kind='k' AND x.sid IN (${by("AT", "ai")}) AND x.sid IN (${cast("DD")}) AND x.date<'1940'` },
   { q: "tutte le storie scritte da Guido Martina con Paperinik", where: `${STORIES} AND x.sid IN (${by("GMa", "pw")}) AND x.sid IN (${cast("PK")})` },
   { q: "les histoires d'une seule page de Barks avec Picsou", where: `${STORIES} AND x.sid IN (${by("CB")}) AND x.sid IN (${cast("US")}) AND x.pages=1` },
   { q: "Geschichten von Don Rosa mit Gundel Gaukeley", where: `${STORIES} AND x.sid IN (${by("DR")}) AND x.sid IN (${cast("MDS")})` },

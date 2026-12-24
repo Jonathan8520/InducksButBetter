@@ -176,7 +176,7 @@ export function searchParams(f: SearchFilters): Record<string, string | undefine
 
 const DESCRIBED = 200_000; // ordre de grandeur du nombre d'histoires résumées
 const MAX_PER_WORD = 4000; // les plus publiées d'abord : au-delà, le mot ne distingue plus rien
-const CANDIDATES = 24;
+const CANDIDATES = 20;
 const SHORTLIST = 14;
 
 export interface Remembered {

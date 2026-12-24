@@ -117,7 +117,7 @@ function build(f: SearchFilters) {
     whereParams.push(f.pagesMin);
   }
   if (f.pagesMax) {
-    where.push("s.pages <= ?");
+    where.push("s.pages > 0 AND s.pages <= ?"); // -1 : nombre de pages inconnu
     whereParams.push(f.pagesMax);
   }
   for (const code of countryList(f.notPublishedIn)) {
@@ -182,7 +182,7 @@ export async function keepMatching(sids: number[], f: Pick<SearchFilters, "kinds
     params.push(code);
   }
   if (f.pagesMin) where.push("s.pages >= ?") && params.push(f.pagesMin);
-  if (f.pagesMax) where.push("s.pages <= ?") && params.push(f.pagesMax);
+  if (f.pagesMax) where.push("s.pages > 0 AND s.pages <= ?") && params.push(f.pagesMax);
   if (f.kinds?.length === 1) where.push("s.kind = ?") && params.push(f.kinds[0]);
   if (!where.length || !sids.length) return sids;
   const ok = await rows<{ sid: number }>(

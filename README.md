@@ -81,8 +81,9 @@ navigateur : React ─► pool de Web Workers SQLite (WASM) ─► VFS HTTP ─�
   que sa version de base a disparu, relit le manifeste et rejoue la requête ; un ancien fichier de
   code introuvable provoque un rechargement unique.
 - **Garde-fous de construction.** `scripts/check_db.py` vérifie le contenu (entités connues) et
-  que les requêtes chaudes passent par un index. Une base qui échoue n'est jamais publiée ; si
-  inducks.org ne répond pas, la dernière base valide est republiée.
+  que les requêtes chaudes passent par un index. Une base qui échoue n'est jamais publiée. Si
+  inducks.org ne répond pas, la base est refaite avec le dernier export gardé en cache ; à défaut, la
+  dernière base valide reçoit les tables que le code attend (`build_db.py --upgrade`) et repart en ligne.
 - **Images de secours.** Les images viennent d'Inducks (`hr.php`). S'il ne répond plus, le site
   passe à Duck Database, puis à notre propre copie des vignettes (`mirror/`, sur une VM), qui
   sert en premier une fois remplie. Voir [mirror/README.md](mirror/README.md).
@@ -104,8 +105,13 @@ dans le navigateur (`src/data/ask.ts`), donc une histoire affichée existe toujo
 | `pick` | Gemma 4, GLM 4.7 Flash, Llama 3.3 70B | relire les résumés trouvés et désigner le bon |
 | `sql` | Gemma 4, Llama 3.3 70B | les questions chiffrées seulement |
 
-Deux tables servent ces questions en peu de lectures : `name_index` (un nom exact, dans toutes les
-langues) et `story_memory` (de quoi départager des candidates, rangées par popularité).
+Deux tables servent ces questions : `name_index` (un nom, un surnom ou un prénom des neveux, dans toutes les
+langues, en une lecture) et `story_memory` (de quoi départager des candidates, rangées par popularité). Retrouver
+une histoire racontée de mémoire reste la recherche la plus lourde : une centaine de tranches, 12 Mo environ.
+
+Ce que la recherche ne sait pas suivre (nom inconnu, magazine, pays en trop) est écrit au-dessus de la réponse,
+jamais oublié en silence. Un modèle muet ou une réponse coupée laisse la place au suivant et n'est pas gardée en
+cache ; sans aucun modèle, le site reconnaît encore les noms et les numéros de la question.
 
 **Mesurer avant de changer** : `scripts/ask_bench.ts` pose 54 questions dont la réponse est connue, avec les
 vraies fonctions du site et le vrai service.

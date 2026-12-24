@@ -93,7 +93,7 @@ export const aiOff = () => settings.get().aiProvider === "off";
  * Patience par service (ms). Les titres devinés et la relecture ne font qu'améliorer la réponse :
  * on les attend moins longtemps.
  */
-const PATIENCE_MS: Record<AskTask, number> = { plan: 18_000, recall: 10_000, pick: 10_000, sql: 32_000 };
+const PATIENCE_MS: Record<AskTask, number> = { plan: 24_000, recall: 11_000, pick: 11_000, sql: 40_000 };
 
 /** Un appel qui s'arrête quand le visiteur s'en va, ou quand le service reste muet. */
 async function within<T>(ms: number, signal: AbortSignal | undefined, call: (signal: AbortSignal) => Promise<T>): Promise<T> {

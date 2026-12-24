@@ -29,7 +29,7 @@ export async function askSql(q: string, options: { hints?: string; signal?: Abor
       if (result.rows.length) return last;
       // Aucune ligne : le plus souvent une mauvaise table ou un mauvais code, pas une vraie réponse.
       previous = sql;
-      error = "The query returned no rows. Check the tables, the kind values and the codes.";
+      error = "The query returned no rows. Check the kind values, and that person codes are looked up in person_ tables and character codes in character_ tables.";
     } catch (err) {
       if (signal?.aborted) throw err;
       previous = sql;
