@@ -1,3 +1,5 @@
+import type { ListOrder } from "../components/StoriesSection";
+import { ftsTrigram } from "../lib/text";
 import { one, rows } from "../db/client";
 import { groupKindCounts, kindSql, type KindCounts, type KindFilter } from "../lib/kinds";
 import { characterNames, personNames } from "./names";
@@ -15,10 +17,11 @@ export interface PersonRow {
   comment: string | null;
   fake: number | null;
   stories: number | null;
+  /** Tout ce qu'il a signé : histoires, couvertures, illustrations… */
+  entries: number | null;
   first: string | null;
   last: string | null;
   roles: string | null;
-  indexed: number | null;
   /** Histoires par année, « 1947:3,1948:12 ». */
   years: string | null;
 }
@@ -29,34 +32,36 @@ export interface PersonDetail extends PersonRow {
   roleCounts: { role: string; n: number }[];
   topCharacters: { code: string; name: string; total: number }[];
   collaborators: { code: string; name: string; total: number }[];
-  jobs: { job: string; n: number }[];
+}
+
+/** Une ligne des classements tout prêts (table ranking). */
+export interface Top {
+  by: string;
+  other: string;
+  total: number;
 }
 
 export async function personDetail(code: string): Promise<PersonDetail | null> {
   const p = await one<PersonRow>(
     `SELECT code, name, nationality, official, birthname, born, bornplace, died, diedplace,
-            comment, fake, stories, first, last, roles, indexed, years FROM person WHERE code = ?`,
+            comment, fake, stories, entries, first, last, roles, years FROM person WHERE code = ?`,
     [code],
   );
   if (!p) return null;
-  const [aliases, links, tops, jobs] = await Promise.all([
+  const [aliases, links, tops] = await Promise.all([
     rows<{ name: string }>("SELECT name FROM person_alias WHERE code = ?", [code]),
     rows<{ site: string; url: string }>(
       `SELECT COALESCE(s.name, u.site) AS site, u.url FROM person_url u
        LEFT JOIN site s ON s.sitecode = u.site WHERE u.code = ?`,
       [code],
     ),
-    rows<{ kind: string; other: string; total: number }>(
-      "SELECT kind, other, total FROM person_top WHERE code = ? ORDER BY kind, rank",
-      [code],
-    ),
-    rows<{ job: string; n: number }>(
-      `SELECT job, COUNT(*) AS n FROM person_issue WHERE code = ? GROUP BY job ORDER BY n DESC`,
-      [code],
+    rows<Top>(
+      `SELECT "by", other, total FROM ranking WHERE scope = 'person' AND code = ? AND what = ? AND "by" IN ('character', 'creator') AND rank <= 12 ORDER BY "by", rank`,
+      [code, p.stories ? "stories" : "covers"],
     ),
   ]);
-  const chars = tops.filter((t) => t.kind === "character");
-  const co = tops.filter((t) => t.kind === "co");
+  const chars = tops.filter((t) => t.by === "character");
+  const co = tops.filter((t) => t.by === "creator");
   const [charNames, coNames] = await Promise.all([
     characterNames(chars.map((c) => c.other)),
     personNames(co.map((c) => c.other)),
@@ -74,9 +79,12 @@ export async function personDetail(code: string): Promise<PersonDetail | null> {
       }),
     topCharacters: chars.map((c) => ({ code: c.other, name: charNames.get(c.other) ?? c.other, total: c.total })),
     collaborators: co.map((c) => ({ code: c.other, name: coNames.get(c.other) ?? c.other, total: c.total })),
-    jobs,
   };
 }
+
+/** Ordre d'une liste d'histoires : les plus publiées, ou par date (les dates inconnues à la fin). */
+export const listOrder = (order: ListOrder, pubs = "pubs") =>
+  order === "pubs" ? `${pubs} DESC, sid` : `CASE WHEN date = '' THEN 1 ELSE 0 END, date ${order === "date_desc" ? "DESC" : "ASC"}, sid`;
 
 export interface ListPage {
   sids: number[];
@@ -102,16 +110,15 @@ function personWhere(code: string, role: string | undefined): { where: string[];
 /** Histoires d'un auteur, par date, éventuellement filtrées par rôle et par type. */
 export async function personStories(
   code: string,
-  opts: { role?: string; order?: "asc" | "desc"; offset?: number; limit?: number; kind?: KindFilter },
+  opts: { role?: string; order: ListOrder; offset?: number; limit?: number; kind?: KindFilter },
 ): Promise<ListPage> {
   const { where, params } = personWhere(code, opts.role);
   const kind = kindSql(opts.kind);
   if (kind) where.push(kind);
-  const order = opts.order === "desc" ? "DESC" : "ASC";
   const [list, total] = await Promise.all([
     rows<{ sid: number }>(
       `SELECT sid FROM person_story WHERE ${where.join(" AND ")}
-       ORDER BY CASE WHEN date = '' THEN 1 ELSE 0 END, date ${order}, sid LIMIT ? OFFSET ?`,
+       ORDER BY ${listOrder(opts.order)} LIMIT ? OFFSET ?`,
       [...params, opts.limit ?? 30, opts.offset ?? 0],
     ),
     one<{ n: number }>(`SELECT COUNT(*) AS n FROM person_story WHERE ${where.join(" AND ")}`, params),
@@ -130,47 +137,39 @@ export async function personKindCounts(code: string, role?: string): Promise<Kin
   );
 }
 
-/** Numéros indexés, traduits, lettrés ou colorisés par une personne. */
-export function personIssues(code: string, job: string, offset = 0, limit = 60) {
-  return rows<{ issuecode: string; date: string; publicationcode: string; number: string; title: string | null; img: string | null; publicationTitle: string | null }>(
-    `SELECT x.issuecode, x.date, i.publicationcode, i.number, i.title, i.img, p.title AS publicationTitle
-     FROM person_issue x JOIN issue i ON i.issuecode = x.issuecode
-     LEFT JOIN publication_label p ON p.code = i.publicationcode
-     WHERE x.code = ? AND x.job = ? ORDER BY x.date DESC LIMIT ? OFFSET ?`,
-    [code, job, limit, offset],
-  );
-}
-
 export interface PersonListItem {
   code: string;
   name: string;
   nationality: string | null;
-  stories: number;
-  first: string | null;
-  last: string | null;
-  roles: string | null;
+  /** Parutions de ses histoires dans le monde : ce qui range la liste. */
+  prints: number;
 }
 
-/** Auteurs les plus prolifiques, éventuellement d'un pays. */
+const LISTED = "SELECT code, name, nationality, prints FROM person";
+const REAL_PERSON = "prints > 0 AND name NOT LIKE '(%' AND name NOT LIKE 'unknown%' AND code NOT IN ('?', '-')";
+
+/** Les auteurs dont on a publié le plus de pages dans le monde, éventuellement d'un seul pays. */
 export function topPeople(nationality?: string, limit = 60, offset = 0): Promise<PersonListItem[]> {
-  if (nationality) {
-    return rows<PersonListItem>(
-      `SELECT code, name, nationality, stories, first, last, roles FROM person
-       WHERE nationality = ? AND stories > 0 AND code NOT IN ('?', '-') ORDER BY stories DESC LIMIT ? OFFSET ?`,
-      [nationality, limit, offset],
-    );
-  }
   return rows<PersonListItem>(
-    `SELECT code, name, nationality, stories, first, last, roles FROM person
-     WHERE stories > 0 AND code NOT IN ('?', '-') ORDER BY stories DESC LIMIT ? OFFSET ?`,
-    [limit, offset],
+    `${LISTED} WHERE ${nationality ? "nationality = ? AND " : ""}${REAL_PERSON} AND name NOT LIKE '%Studio%' ORDER BY prints DESC LIMIT ? OFFSET ?`,
+    [...(nationality ? [nationality] : []), limit, offset],
+  );
+}
+
+/** La même liste, pour ceux dont un nom contient ces lettres. */
+export async function searchPeople(q: string, nationality?: string, limit = 60): Promise<PersonListItem[]> {
+  const match = ftsTrigram(q);
+  if (!match) return [];
+  return rows<PersonListItem>(
+    `${LISTED} WHERE code IN (SELECT key FROM fts_person WHERE fts_person MATCH ?) AND ${nationality ? "nationality = ? AND " : ""}${REAL_PERSON} ORDER BY prints DESC LIMIT ?`,
+    [match, ...(nationality ? [nationality] : []), limit],
   );
 }
 
 export function nationalities(): Promise<{ code: string; n: number }[]> {
   return rows<{ code: string; n: number }>(
     `SELECT nationality AS code, COUNT(*) AS n FROM person
-     WHERE nationality IS NOT NULL AND stories > 0 AND code NOT IN ('?', '-') GROUP BY nationality ORDER BY n DESC`,
+     WHERE nationality IS NOT NULL AND prints > 0 AND code NOT IN ('?', '-') GROUP BY nationality ORDER BY n DESC`,
   );
 }
 

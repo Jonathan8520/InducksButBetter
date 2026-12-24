@@ -1,4 +1,4 @@
-import { one, placeholders, rows } from "../db/client";
+import { one, rows } from "../db/client";
 import { parseCredits } from "../lib/inducks";
 import { formatPages } from "../lib/format";
 import { personNames } from "./names";
@@ -36,8 +36,8 @@ export interface TocEntry {
   people: { code: string; name: string; roles: string[] }[];
   img: string | null;
   notes: Record<string, string | number> | null;
-  /** Ce numéro est la première parution de l'histoire. */
-  first: boolean;
+  /** 1 : première mondiale ; 2 : inédite dans ce pays jusque-là ; 0 : réédition. */
+  first: number;
 }
 
 export interface IssueDetail extends IssueRow {
@@ -156,7 +156,7 @@ export async function issueDetail(pub: string, number: string): Promise<IssueDet
         })),
         img: t.img,
         notes,
-        first: t.first === 1,
+        first: t.first ?? 0,
       };
     }),
     jobs: jobs.map((j) => ({ code: j.personcode, name: names.get(j.personcode) ?? j.personcode, job: j.job })),
@@ -201,53 +201,4 @@ export async function latestIssues(country: string, limit = 18): Promise<IssueTi
     if (out.length >= limit) break;
   }
   return out;
-}
-
-/** Numéros d'une liste de codes (collection), avec leur publication. */
-export async function issueTiles(codes: string[]): Promise<IssueTile[]> {
-  const out: IssueTile[] = [];
-  for (let i = 0; i < codes.length; i += 300) {
-    const part = codes.slice(i, i + 300);
-    out.push(
-      ...(await rows<IssueTile>(
-        `SELECT i.issuecode, i.publicationcode, i.number, i.title, i.date, i.img, i.stories,
-                p.title AS publicationTitle, p.issues AS publicationIssues
-         FROM issue i LEFT JOIN publication_label p ON p.code = i.publicationcode
-         WHERE i.issuecode IN (${placeholders(part.length)})`,
-        part,
-      )),
-    );
-  }
-  return out;
-}
-
-/**
- * Codes de numéros saisis à la main (« fr/PM 272 ») ramenés aux codes d'Inducks, qui
- * alignent les numéros avec des espaces (« fr/PM  272 »). Un code introuvable est gardé tel
- * quel : la collection le signale comme inconnu.
- */
-export async function resolveIssueCodes(codes: string[]): Promise<string[]> {
-  const found = new Set<string>();
-  for (let i = 0; i < codes.length; i += 300) {
-    const part = codes.slice(i, i + 300);
-    const r = await rows<{ issuecode: string }>(
-      `SELECT issuecode FROM issue WHERE issuecode IN (${placeholders(part.length)})`,
-      part,
-    );
-    r.forEach((x) => found.add(x.issuecode));
-  }
-  const missing = codes.filter((c) => !found.has(c)).slice(0, 500);
-  const fixed = new Map<string, string>();
-  await Promise.all(
-    missing.map(async (code) => {
-      const m = code.match(/^([a-z]+\/\S+?)\s+(.+)$/i);
-      if (!m) return;
-      const r = await one<{ issuecode: string }>(
-        "SELECT issuecode FROM issue WHERE publicationcode = ? AND number = ?",
-        [m[1], m[2].replace(/\s+/g, " ").trim()],
-      );
-      if (r) fixed.set(code, r.issuecode);
-    }),
-  );
-  return [...new Set(codes.map((c) => fixed.get(c) ?? c))];
 }

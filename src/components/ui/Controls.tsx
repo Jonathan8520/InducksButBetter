@@ -4,47 +4,6 @@ import { ChevronDown, ChevronLeft, ChevronRight, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { formatNumber } from "../../lib/format";
 
-/** Onglets à indicateur glissant. */
-export function Tabs<T extends string>({
-  value,
-  onChange,
-  items,
-  label,
-}: {
-  value: T;
-  onChange: (v: T) => void;
-  items: { value: T; label: ReactNode; count?: number }[];
-  label: string;
-}) {
-  const id = useId();
-  return (
-    <div className="tabs" role="tablist" aria-label={label}>
-      {items.map((it) => {
-        const active = it.value === value;
-        return (
-          <button
-            key={it.value}
-            role="tab"
-            aria-selected={active}
-            className={`tabs__item${active ? " is-active" : ""}`}
-            onClick={() => onChange(it.value)}
-          >
-            {active && (
-              <motion.span
-                layoutId={`tab-${id}`}
-                className="tabs__indicator"
-                transition={{ type: "spring", stiffness: 500, damping: 40 }}
-              />
-            )}
-            <span className="tabs__label">{it.label}</span>
-            {typeof it.count === "number" && <span className="tabs__count num">{formatNumber(it.count)}</span>}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
 /** Choix exclusif compact (ordre de tri, vue grille/liste). */
 export function Segmented<T extends string>({
   value,
@@ -106,21 +65,6 @@ export function Select({ children, ...props }: SelectHTMLAttributes<HTMLSelectEl
       <select {...props}>{children}</select>
       <ChevronDown size={16} className="select__chev" aria-hidden />
     </span>
-  );
-}
-
-export function Toggle({ checked, onChange, label, hint }: { checked: boolean; onChange: (v: boolean) => void; label: ReactNode; hint?: ReactNode }) {
-  return (
-    <label className="toggle">
-      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
-      <span className="toggle__track" aria-hidden>
-        <span className="toggle__thumb" />
-      </span>
-      <span className="toggle__text">
-        <span>{label}</span>
-        {hint && <span className="field__hint">{hint}</span>}
-      </span>
-    </label>
   );
 }
 

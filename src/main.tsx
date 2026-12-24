@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MotionConfig } from "motion/react";
 import "@fontsource-variable/bricolage-grotesque/standard.css";
 import "@fontsource-variable/instrument-sans";
-import i18n from "./i18n";
+import "./i18n";
 import "./styles/tokens.css";
 import "./styles/base.css";
 import "./styles/layout.css";
@@ -14,7 +14,6 @@ import "./styles/pages.css";
 import App from "./App";
 import { applyTheme, settings } from "./lib/store";
 import { manifest, onDbUpdate } from "./db/client";
-import { ui } from "./lib/ui";
 
 applyTheme(settings.get().theme);
 window
@@ -37,10 +36,7 @@ const client = new QueryClient({
 });
 
 // Nouvelle base publiée pendant la visite : la page continue sur la nouvelle version.
-onDbUpdate(() => {
-  void client.invalidateQueries({ queryKey: ["dbinfo"] });
-  ui.toast(i18n.t("db.refreshed"));
-});
+onDbUpdate(() => void client.invalidateQueries({ queryKey: ["dbinfo"] }));
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

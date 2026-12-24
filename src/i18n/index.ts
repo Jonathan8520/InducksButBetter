@@ -36,6 +36,23 @@ export async function setLanguage(lng: string): Promise<void> {
   await i18n.changeLanguage(lng);
 }
 
+/** « ?lang=fr » : le lien vient de Duckdle, dans la langue du joueur. On la garde, et l'adresse redevient propre. */
+function languageInUrl() {
+  const url = new URL(window.location.href);
+  const lang = url.searchParams.get("lang");
+  if (!lang) return;
+  if (LANGUAGES.some((l) => l.code === lang)) {
+    try {
+      localStorage.setItem("ibb.lang", lang);
+    } catch {
+      /* stockage indisponible : la langue du navigateur */
+    }
+  }
+  url.searchParams.delete("lang");
+  window.history.replaceState(window.history.state, "", url);
+}
+if (typeof window !== "undefined") languageInUrl();
+
 void i18n
   .use(LanguageDetector)
   .use(initReactI18next)

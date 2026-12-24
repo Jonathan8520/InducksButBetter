@@ -3,26 +3,24 @@ import { Link, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { BookMarked, Copy, ExternalLink, Maximize2 } from "lucide-react";
+import { Maximize2 } from "lucide-react";
 import { Facts, Page, Section } from "../components/page";
-import { Breadcrumbs } from "../components/page";
-import { InducksText } from "../components/InducksText";
-import { ShareButton } from "../components/ShareButton";
+import { InducksNote, InducksText } from "../components/InducksText";
+import { InducksRef } from "../components/InducksRef";
 import { WhereToRead } from "../components/WhereToRead";
 import { Cover, FullImage } from "../components/ui/Media";
 import { CreatorAvatar } from "../components/people";
-import { Code, CountryTag, KindTag } from "../components/ui/Badges";
-import { IconButton } from "../components/ui/Button";
+import { CountryTag, KindTag } from "../components/ui/Badges";
 import { Disclosure, Segmented } from "../components/ui/Controls";
 import { Dialog } from "../components/ui/Overlay";
 import { ErrorState, NotFound, Skeleton } from "../components/ui/States";
-import { storyDetail, storyPublications, type Publication, type StoryDetail } from "../data/stories";
+import { storyDetail, storyPublications, type Publication } from "../data/stories";
 import { decodeSegment, inducksUrl, routes } from "../lib/routes";
 import { formatDate, formatNumber } from "../lib/format";
-import { countryName, kindLabel, languageName, rolesLabel } from "../lib/inducks";
-import { collection, ownsIssue } from "../lib/collection";
+import { countryName, dataLanguages, languageName, rolesLabel } from "../lib/inducks";
 import { useHomeCountry } from "../lib/homeCountry";
-import { recordVisit, ui } from "../lib/ui";
+import { nameKey } from "../lib/text";
+import { recordVisit } from "../lib/visits";
 
 function StorySkeleton() {
   return (
@@ -85,15 +83,6 @@ function Publications({ sid, total }: { sid: number; total: number }) {
     () => [...(pubs.data ?? [])].sort((a, b) => (a.date || "9").localeCompare(b.date || "9")),
     [pubs.data],
   );
-  // Numéros de la collection qui contiennent cette histoire (un même numéro peut la
-  // contenir en plusieurs parties : on ne le compte qu'une fois).
-  const myIssues = collection.use((c) => c.issues);
-  const mine = useMemo(() => {
-    if (!myIssues.length || !pubs.data) return null;
-    const seen = new Set<string>();
-    return chrono.filter((p) => ownsIssue(p.issuecode) && !seen.has(p.issuecode) && seen.add(p.issuecode));
-  }, [myIssues, pubs.data, chrono]);
-
   if (!total) return null;
   const Row = ({ p }: { p: Publication }) => (
     <li className="pub-row">
@@ -106,7 +95,6 @@ function Publications({ sid, total }: { sid: number; total: number }) {
       </span>
       <span className="pub-row__side">
         {p.parts.length > 0 && <span className="muted">{partsLabel(p.parts, t)}</span>}
-        {ownsIssue(p.issuecode) && <span className="owned-dot">{t("collection.owned")}</span>}
       </span>
     </li>
   );
@@ -114,7 +102,7 @@ function Publications({ sid, total }: { sid: number; total: number }) {
   return (
     <Section
       id="publications"
-      title={t("story.publications", { count: total, n: formatNumber(total) })}
+      title={[t("story.publications", { count: total, n: formatNumber(total) }), groups.length > 1 && t("story.inCountries", { count: groups.length, n: formatNumber(groups.length) })].filter(Boolean).join(" ")}
       aside={
         <Segmented
           label={t("story.groupBy")}
@@ -129,25 +117,6 @@ function Publications({ sid, total }: { sid: number; total: number }) {
     >
       {pubs.isError && <ErrorState error={pubs.error} retry={() => pubs.refetch()} />}
       {!pubs.data && !pubs.isError && <Skeleton w="100%" h={160} />}
-      {mine && (
-        <p className={`mine${mine.length ? " mine--yes" : ""}`}>
-          {mine.length ? (
-            <>
-              <span className="owned-dot">{t("story.mineN", { count: mine.length })}</span>{" "}
-              <span className="inline-list">
-                {mine.slice(0, 6).map((p) => (
-                  <Link key={p.issuecode} className="link" to={routes.issue(p.issuecode, p.publicationcode)}>
-                    {p.publicationTitle} {p.issuecode.slice(p.publicationcode.length).trim()}
-                  </Link>
-                ))}
-                {mine.length > 6 && <span className="muted">+{formatNumber(mine.length - 6)}</span>}
-              </span>
-            </>
-          ) : (
-            <span className="muted">{t("story.mineNone")}</span>
-          )}
-        </p>
-      )}
       {pubs.data && view === "country" && (
         <div className="pub-groups">
           {groups.map(([cc, list], i) => (
@@ -191,7 +160,6 @@ function Publications({ sid, total }: { sid: number; total: number }) {
               </span>
               <span className="pub-row__side">
                 {p.parts.length > 0 && <span className="muted">{partsLabel(p.parts, t)}</span>}
-                {ownsIssue(p.issuecode) && <span className="owned-dot">{t("collection.owned")}</span>}
               </span>
             </li>
           )}
@@ -201,43 +169,21 @@ function Publications({ sid, total }: { sid: number; total: number }) {
   );
 }
 
-/** Versions d'une histoire (découpages, adaptations) : la version de référence en tête. */
-function Versions({ versions }: { versions: StoryDetail["versions"] }) {
+/** Les autres titres sous lesquels l'histoire a paru dans la langue du visiteur : le sien peut-être. */
+function AlsoKnownAs({ sid, title, original }: { sid: number; title: string; original: string | null }) {
   const { t } = useTranslation();
-  const [all, setAll] = useState(false);
-  const sorted = [...versions].sort((a, b) => (a.what === "s" ? -1 : b.what === "s" ? 1 : 0));
-  const shown = all ? sorted : sorted.slice(0, 10);
+  const [lang] = dataLanguages();
+  const pubs = useQuery({ queryKey: ["story-pubs", sid], queryFn: () => storyPublications(sid), staleTime: Infinity });
+  const titles = useMemo(() => {
+    const seen = new Map([title, original ?? ""].map((x) => [nameKey(x), ""]));
+    for (const p of pubs.data ?? []) if (p.lang === lang && p.title && !seen.has(nameKey(p.title))) seen.set(nameKey(p.title), p.title);
+    return [...seen.values()].filter(Boolean);
+  }, [pubs.data, lang, title, original]);
+  if (!titles.length) return null;
   return (
-    <Section title={t("story.versions", { count: versions.length })}>
-      <div className="table-wrap">
-        <table className="table">
-          <thead>
-            <tr>
-              <th>{t("story.version")}</th>
-              <th>{t("story.kind")}</th>
-              <th>{t("story.pages")}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {shown.map((v) => (
-              <tr key={v.svc}>
-                <td>
-                  <Code>{v.svc}</Code>
-                  {v.what === "s" && <span className="first-tag version-main">{t("story.versionMain")}</span>}
-                </td>
-                <td>{kindLabel(v.kind)}</td>
-                <td className="num">{v.pages}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      {sorted.length > shown.length && (
-        <button className="more-btn" onClick={() => setAll(true)}>
-          {t("common.showAll", { n: formatNumber(sorted.length) })}
-        </button>
-      )}
-    </Section>
+    <p className="detail__subtitle">
+      {t("story.alsoTitled")} <em>{titles.slice(0, 6).join(", ")}</em>
+    </p>
   );
 }
 
@@ -249,7 +195,7 @@ export default function Story() {
   const s = q.data;
 
   useEffect(() => {
-    if (s) recordVisit({ kind: "story", code: s.storycode, label: s.title || s.storycode, sub: s.storycode, href: routes.story(s.storycode) });
+    if (s) recordVisit({ kind: "story", code: s.storycode, label: s.title || s.storycode, href: routes.story(s.storycode) });
   }, [s]);
 
   if (q.isError) return <Page><ErrorState error={q.error} retry={() => q.refetch()} /></Page>;
@@ -261,18 +207,11 @@ export default function Story() {
   const otherTitles = s.titles
     .filter((x) => x.title !== s.title && x.title !== s.original)
     .sort((a, b) => a.lang.localeCompare(b.lang));
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(s.storycode);
-      ui.toast(t("common.copied", { what: s.storycode }), "ok");
-    } catch {
-      /* presse-papiers refusé */
-    }
-  };
+  // Les codes des résumés (« DD », « HDL ») en toutes lettres.
+  const names = new Map(s.characters.map((c) => [c.code, c.name]));
 
   return (
-    <Page title={`${s.title || s.storycode} (${s.storycode})`}>
-      <Breadcrumbs items={[{ label: t("nav.search"), to: routes.search() }, { label: s.storycode }]} />
+    <Page title={s.title || s.storycode}>
       <article className="detail">
         <div className="detail__media">
           <div className="detail__media-sticky">
@@ -284,24 +223,22 @@ export default function Story() {
                 </span>
               )}
             </button>
-            {s.img && <p className="detail__caption muted">{t("story.firstPageCaption")}</p>}
           </div>
         </div>
 
         <div className="detail__main">
-          <div className="detail__eyebrow">
-            <Code>{s.storycode}</Code>
-            <KindTag kind={s.kind} />
-            <IconButton label={t("common.copyCode")} size="sm" onClick={copy}>
-              <Copy size={14} />
-            </IconButton>
-          </div>
+          {s.kind !== "n" && (
+            <div className="detail__eyebrow">
+              <KindTag kind={s.kind} />
+            </div>
+          )}
           <h1 className="detail__title">{s.title || t("story.untitled")}</h1>
           {s.original && (
             <p className="detail__subtitle">
               {t("story.originalTitle")} <em>{s.original}</em>
             </p>
           )}
+          {s.pubs > 0 && <AlsoKnownAs sid={s.sid} title={s.title} original={s.original} />}
 
           {s.people.length > 0 && (
             <ul className="credits">
@@ -319,7 +256,43 @@ export default function Story() {
             </ul>
           )}
 
-          <WhereToRead sid={s.sid} total={s.pubs} />
+          {desc && (
+            <Section title={t("story.summary")} aside={desc.lang !== lang ? <span className="muted">{languageName(desc.lang)}</span> : undefined}>
+              <InducksText text={desc.text} names={names} lang={desc.lang} className="lead-text" />
+              {s.descriptions.length > 1 && (
+                <Disclosure title={t("story.otherDescriptions", { count: s.descriptions.length - 1 })}>
+                  <dl className="lang-list">
+                    {s.descriptions
+                      .filter((d) => d !== desc)
+                      .map((d) => (
+                        <div key={d.lang}>
+                          <dt>{languageName(d.lang)}</dt>
+                          <dd>
+                            <InducksText text={d.text} names={names} />
+                          </dd>
+                        </div>
+                      ))}
+                  </dl>
+                </Disclosure>
+              )}
+            </Section>
+          )}
+
+          <WhereToRead sid={s.sid} total={s.pubs} kind={s.kind} />
+
+          {s.characters.length > 0 && (
+            <Section title={t("story.characters", { count: s.characters.length })}>
+              <ul className="tag-cloud">
+                {s.characters.map((c) => (
+                  <li key={c.code}>
+                    <Link to={routes.character(c.code)} title={c.comment ?? undefined}>
+                      {c.name}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </Section>
+          )}
 
           <Facts
             items={[
@@ -336,10 +309,7 @@ export default function Story() {
                   formatDate(s.date)
                 ),
               ],
-              [t("story.kind"), kindLabel(s.kind)],
               [t("story.pages"), s.pages ? t("story.pagesN", { n: s.pages }) : ""],
-              [t("story.rows"), s.rows ? t("story.rowsN", { count: s.rows }) : ""],
-              [t("story.hero"), s.hero ? <Link className="link" to={routes.character(s.hero)}>{s.heroName ?? s.hero}</Link> : ""],
               [
                 t("story.series"),
                 s.subseries.length ? (
@@ -353,14 +323,6 @@ export default function Story() {
                 ) : (
                   ""
                 ),
-              ],
-              // Préfixe du code d'histoire : qui l'a produite (Western, Egmont, Topolino…).
-              [t("story.origin"), s.header?.title ?? ""],
-              [
-                t("story.reach"),
-                s.pubs
-                  ? `${t("story.printings", { count: s.pubs, n: formatNumber(s.pubs) })} ${t("story.inCountries", { count: s.countries, n: formatNumber(s.countries) })}`
-                  : "",
               ],
               [
                 t("story.partOf"),
@@ -376,55 +338,6 @@ export default function Story() {
             ]}
           />
 
-          <div className="detail__actions">
-            <a className="btn btn--secondary btn--md" href={inducksUrl.story(s.storycode)} target="_blank" rel="noreferrer">
-              <span>{t("common.onInducks")}</span>
-              <ExternalLink size={15} />
-            </a>
-            {s.people[0] && (
-              <Link className="btn btn--ghost btn--md" to={routes.search({ by: s.people[0].code })}>
-                <BookMarked size={15} />
-                <span>{t("story.moreBy", { name: s.people[0].name })}</span>
-              </Link>
-            )}
-            <ShareButton title={s.title || s.storycode} />
-          </div>
-
-          {desc && (
-            <Section title={t("story.summary")}>
-              <InducksText text={desc.text} className="lead-text" />
-              {s.descriptions.length > 1 && (
-                <Disclosure title={t("story.otherDescriptions", { count: s.descriptions.length - 1 })}>
-                  <dl className="lang-list">
-                    {s.descriptions
-                      .filter((d) => d !== desc)
-                      .map((d) => (
-                        <div key={d.lang}>
-                          <dt>{languageName(d.lang)}</dt>
-                          <dd>
-                            <InducksText text={d.text} />
-                          </dd>
-                        </div>
-                      ))}
-                  </dl>
-                </Disclosure>
-              )}
-            </Section>
-          )}
-
-          {s.characters.length > 0 && (
-            <Section title={t("story.characters", { count: s.characters.length })}>
-              <ul className="tag-cloud">
-                {s.characters.map((c) => (
-                  <li key={c.code}>
-                    <Link to={routes.character(c.code)} title={c.comment ?? undefined}>
-                      {c.name}
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            </Section>
-          )}
 
           {s.parts.length > 0 && (
             <Section title={t("story.parts", { count: s.parts.length })}>
@@ -435,7 +348,6 @@ export default function Story() {
                     <Link className="link" to={routes.story(p.storycode)}>
                       {p.title || p.storycode}
                     </Link>
-                    <Code>{p.storycode}</Code>
                   </li>
                 ))}
               </ol>
@@ -446,56 +358,42 @@ export default function Story() {
 
       <Publications sid={s.sid} total={s.pubs} />
 
-      {otherTitles.length > 0 && (
-        <Section title={t("story.titles", { count: otherTitles.length })}>
-          <dl className="titles">
-            {otherTitles.map((x) => (
-              <div key={x.lang}>
-                <dt>{languageName(x.lang)}</dt>
-                <dd>{x.title}</dd>
-              </div>
-            ))}
-          </dl>
-        </Section>
-      )}
-
-      {s.refs.length > 0 && (
-        <Section title={t("story.references", { count: s.refCount })}>
-          <div className="ref-groups">
-            {(["out", "in"] as const).map((dir) => {
-              const list = s.refs.filter((r) => r.dir === dir);
-              if (!list.length) return null;
-              return (
-                <div key={dir} className="ref-group">
-                  <h3>
-                    {t(`story.ref.${dir}`)} <span className="muted num">{formatNumber(list.length)}</span>
-                  </h3>
-                  <LongList
-                    className="ref-list"
-                    max={12}
-                    items={list}
-                    render={(r) => (
-                      <li key={r.sid + (r.reason ?? "")}>
-                        <Link className="link" to={routes.story(r.storycode)}>
-                          {r.title || r.storycode}
-                        </Link>
-                        <Code>{r.storycode}</Code>
-                        {r.reason && r.reason !== "unknown" && <span className="muted">{r.reason}</span>}
-                      </li>
-                    )}
-                  />
-                </div>
-              );
-            })}
-          </div>
-        </Section>
-      )}
-
-      {s.versions.length > 1 && <Versions versions={s.versions} />}
-
-      {(s.comment || s.links.length > 0) && (
-        <Section title={t("story.notesTitle")}>
-          {s.comment && <InducksText text={s.comment} />}
+      {(otherTitles.length > 0 || s.refs.length > 0 || s.comment || s.links.length > 0) && (
+        <div className="more-details">
+          {otherTitles.length > 0 && (
+            <Disclosure title={t("story.titles", { count: otherTitles.length })}>
+              <dl className="titles">
+                {otherTitles.map((x) => (
+                  <div key={x.lang}>
+                    <dt>{languageName(x.lang)}</dt>
+                    <dd>{x.title}</dd>
+                  </div>
+                ))}
+              </dl>
+            </Disclosure>
+          )}
+          {(["out", "in"] as const).map((dir) => {
+            const list = s.refs.filter((r) => r.dir === dir);
+            if (!list.length) return null;
+            return (
+              <Disclosure key={dir} title={t(`story.ref.${dir}`)} meta={<span className="num">{formatNumber(list.length)}</span>}>
+                <LongList
+                  className="ref-list"
+                  max={12}
+                  items={list}
+                  render={(r) => (
+                    <li key={r.sid + (r.reason ?? "")}>
+                      <Link className="link" to={routes.story(r.storycode)}>
+                        {r.title || r.storycode}
+                      </Link>
+                      {r.reason && r.reason !== "unknown" && <span className="muted">{r.reason}</span>}
+                    </li>
+                  )}
+                />
+              </Disclosure>
+            );
+          })}
+          <InducksNote text={s.comment} />
           {s.links.length > 0 && (
             <ul className="link-list">
               {s.links.map((l) => (
@@ -507,8 +405,9 @@ export default function Story() {
               ))}
             </ul>
           )}
-        </Section>
+        </div>
       )}
+      <InducksRef code={s.storycode} href={inducksUrl.story(s.storycode)} share={s.title || s.storycode} />
 
       <Dialog open={zoom} onClose={() => setZoom(false)} title={s.title} size="xl" className="zoom">
         <div className="zoom__body">

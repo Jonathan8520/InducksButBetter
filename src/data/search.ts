@@ -1,7 +1,7 @@
 /**
  * Recherche d'histoires multicritère.
  *
- * Chaque critère sélectif (mots du titre, personnage, auteur, pays de parution, collection)
+ * Chaque critère sélectif (mots du titre, personnage, auteur, pays de parution)
  * produit un ensemble d'identifiants lu dans une table regroupée sur ce critère ; la base
  * en fait l'intersection, puis filtre et trie sur `story_search`, une table étroite où une
  * page de 4 Ko contient une centaine d'histoires. Sans critère sélectif, la recherche
@@ -10,7 +10,10 @@
 import { one, rows, type Param } from "../db/client";
 import { ftsWords } from "../lib/text";
 
-export type SortKey = "relevance" | "date_asc" | "date_desc" | "pubs" | "pages";
+export type SortKey = "date_asc" | "date_desc" | "pubs" | "pages";
+
+/** Ce que le site appelle « histoires » : les histoires et les strips de journaux. */
+export const STORY_KINDS = ["n", "k"];
 
 export interface PersonFilter {
   code: string;
@@ -30,8 +33,6 @@ export interface SearchFilters {
   notPublishedIn?: string;
   pagesMin?: number;
   pagesMax?: number;
-  owned?: "only" | "missing";
-  ownedSids?: number[];
   sort?: SortKey;
 }
 
@@ -88,12 +89,6 @@ function build(f: SearchFilters) {
     sources.push(`c_country${i}`);
   });
 
-  if (f.owned === "only" && f.ownedSids) {
-    ctes.push("c_owned AS (SELECT value AS sid FROM json_each(?))");
-    params.push(JSON.stringify(f.ownedSids));
-    sources.push("c_owned");
-  }
-
   const where: string[] = [];
   const whereParams: Param[] = [];
   if (sources.length) {
@@ -124,33 +119,27 @@ function build(f: SearchFilters) {
     where.push(NEVER_IN);
     whereParams.push(code);
   }
-  if (f.owned === "missing" && f.ownedSids) {
-    where.push("s.sid NOT IN (SELECT value FROM json_each(?))");
-    whereParams.push(JSON.stringify(f.ownedSids));
-  }
-  // Sans aucun critère, seules les vraies histoires (pas les couvertures ni illustrations)
-  // remplissent la page : c'est ce qu'on attend d'une liste « toutes les histoires ».
-  if (!sources.length && !f.kinds?.length && !where.length) {
-    where.push("s.kind = 'n'");
-  }
-
-  // Par défaut : pertinence avec des mots, les plus publiées sans critère (les classiques
-  // d'abord), les plus récentes quand des filtres sont posés.
-  const sort = f.sort ?? (words ? "relevance" : hasCriteria(f) ? "date_desc" : "pubs");
-  // Les dates inconnues (« ? ») se trient après les chiffres : en ordre décroissant, elles
-  // passeraient devant tout le reste.
-  if (sort === "date_desc") where.push("s.date < ':'");
+  // Les plus publiées d'abord : ce sont celles que l'on cherche.
+  const sort = f.sort ?? "pubs";
+  // Les dates inconnues (« ? ») vont à la fin. Sans critère sélectif, la liste entière se lit dans
+  // l'index des dates : elles en sont alors écartées, pour ne pas trier toute la base.
+  if (sort === "date_desc" && !sources.length) where.push("s.date < ':'");
   const order = {
-    relevance: "s.pubs DESC, s.sid",
     pubs: "s.pubs DESC, s.sid",
     date_asc: "CASE WHEN s.date IS NULL OR s.date = '' THEN 1 ELSE 0 END, s.date, s.sid",
-    date_desc: "s.date DESC, s.sid",
+    date_desc: sources.length ? "CASE WHEN s.date < ':' AND s.date <> '' THEN 0 ELSE 1 END, s.date DESC, s.sid" : "s.date DESC, s.sid",
     pages: "s.pages DESC, s.sid",
   }[sort];
 
   const withSql = ctes.length ? `WITH ${ctes.join(",\n")}\n` : "";
   const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
   return { withSql, whereSql, order, params: [...params, ...whereParams] };
+}
+
+/** Les histoires qui répondent aux critères, en table `hits(sid)` à réutiliser dans une requête. */
+export function hits(f: SearchFilters): { withSql: string; params: Param[] } {
+  const { withSql, whereSql, params } = build(f);
+  return { withSql: `${withSql ? `${withSql.trimEnd()},` : "WITH"} hits AS (SELECT s.sid FROM story_search s ${whereSql})`, params };
 }
 
 export function hasCriteria(f: SearchFilters): boolean {
@@ -164,8 +153,7 @@ export function hasCriteria(f: SearchFilters): boolean {
       f.publishedIn ||
       f.notPublishedIn ||
       f.pagesMin ||
-      f.pagesMax ||
-      f.owned,
+      f.pagesMax,
   );
 }
 
@@ -207,14 +195,4 @@ export async function searchStories(f: SearchFilters, offset: number, limit: num
   ]);
   const n = count?.n ?? 0;
   return { sids: page.map((r) => r.sid), total: Math.min(n, COUNT_CAP), capped: n > COUNT_CAP };
-}
-
-/** Toutes les lignes d'une recherche (export CSV), plafonnées. */
-export async function searchAllSids(f: SearchFilters, cap = 5000): Promise<number[]> {
-  const { withSql, whereSql, order, params } = build(f);
-  const r = await rows<{ sid: number }>(
-    `${withSql}SELECT s.sid FROM story_search s ${whereSql} ORDER BY ${order} LIMIT ?`,
-    [...params, cap],
-  );
-  return r.map((x) => x.sid);
 }

@@ -33,21 +33,18 @@ export const routes = {
     const [country, ...rest] = code.split("/");
     return `/publications/${enc(country)}/${enc(rest.join("/"))}`;
   },
+  /** Les magazines du pays du visiteur. */
+  magazines: () => "/magazines",
   countries: () => "/countries",
   country: (code: string) => `/countries/${enc(code)}`,
   creators: () => "/creators",
   creator: (code: string) => `/creators/${enc(code)}`,
   characters: () => "/characters",
   character: (code: string) => `/characters/${enc(code)}`,
-  universes: () => "/universes",
   universe: (code: string) => `/universes/${enc(code)}`,
-  subseriesList: () => "/series",
+  sagas: () => "/series",
   subseries: (code: string) => `/series/${enc(code)}`,
-  publisher: (id: string) => `/publishers/${enc(id)}`,
-  collection: () => "/collection",
   ask: (q?: string) => (q ? `/ask?${new URLSearchParams({ q })}` : "/ask"),
-  lab: () => "/lab",
-  settings: () => "/settings",
   about: () => "/about",
 };
 
@@ -59,7 +56,6 @@ export const inducksUrl = {
   creator: (code: string) => `https://inducks.org/creator.php?c=${encodeURIComponent(code)}`,
   character: (code: string) => `https://inducks.org/character.php?c=${encodeURIComponent(code)}`,
   country: (code: string) => `https://inducks.org/country.php?c=${encodeURIComponent(code)}`,
-  publisher: (id: string) => `https://inducks.org/publisher.php?c=${encodeURIComponent(id)}`,
   subseries: (code: string) => `https://inducks.org/subseries.php?c=${encodeURIComponent(code)}`,
   universe: (code: string) => `https://inducks.org/universe.php?c=${encodeURIComponent(code)}`,
 };

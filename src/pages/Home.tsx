@@ -1,35 +1,29 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { motion, useReducedMotion } from "motion/react";
-import { Bird, BookMarked, Dices, FlaskConical, Layers, Library, Orbit, PenLine } from "lucide-react";
+import { Dices } from "lucide-react";
 import { Page, Section } from "../components/page";
-import { StoryShelf } from "../components/stories";
 import { Cover } from "../components/ui/Media";
-import { Segmented, Select } from "../components/ui/Controls";
 import { Skeleton, ErrorState } from "../components/ui/States";
-import { ButtonLink } from "../components/ui/Button";
+import { Button, ButtonLink } from "../components/ui/Button";
 import { AskBox, useExamples } from "../components/AskBox";
 import { DuckdlePromo } from "../components/DuckdlePromo";
-import { anniversary, dbInfo, storyOfTheDay, today } from "../data/home";
-import { latestIssues } from "../data/issues";
-import { countries } from "../data/publications";
-import { randomStory, storyDetail } from "../data/stories";
 import { InducksText } from "../components/InducksText";
-import { Code } from "../components/ui/Badges";
+import { IssueShelf } from "../components/IssueShelf";
+import { dbInfo, newsstand, storyOfTheDay, today } from "../data/home";
+import { latestIssues } from "../data/issues";
+import { randomStory, storyDetail } from "../data/stories";
 import { routes } from "../lib/routes";
 import { formatDate, formatNumber } from "../lib/format";
 import { countryName, rolesLabel } from "../lib/inducks";
 import { useHomeCountry } from "../lib/homeCountry";
-import { useInView } from "../lib/useInView";
-import { settings } from "../lib/store";
 
 function Hero() {
   const { t } = useTranslation();
   const examples = useExamples();
   const reduce = useReducedMotion();
-  const navigate = useNavigate();
   const info = useQuery({ queryKey: ["dbinfo"], queryFn: dbInfo, staleTime: Infinity });
   const country = useHomeCountry();
   const covers = useQuery({
@@ -37,19 +31,8 @@ function Hero() {
     queryFn: () => latestIssues(country, 18),
     staleTime: Infinity,
   });
-  const [rolling, setRolling] = useState(false);
   const stats = info.data?.stats;
   const shown = (covers.data ?? []).filter((c) => c.img).slice(0, 5);
-
-  const surprise = async () => {
-    setRolling(true);
-    try {
-      const code = await randomStory();
-      if (code) navigate(routes.story(code));
-    } finally {
-      setRolling(false);
-    }
-  };
 
   const samples = [
     ["memory", examples.memory],
@@ -76,13 +59,11 @@ function Hero() {
           {stats
             ? t("home.lead", {
                 stories: formatNumber(stats.stories),
+                strips: formatNumber(stats.strips),
                 issues: formatNumber(stats.issues),
-                creators: formatNumber(stats.creators),
               })
-            : t("home.leadLoading")}
-          <button type="button" className="hero__random" onClick={surprise} disabled={rolling}>
-            <Dices size={17} aria-hidden /> {t("home.random")}
-          </button>
+            : t("home.leadLoading")}{" "}
+          <Link to={routes.search()}>{t("nav.search")}</Link>
         </p>
       </div>
       <div className="hero__covers" aria-hidden>
@@ -130,13 +111,24 @@ function Hero() {
 function Daily() {
   const { t, i18n } = useTranslation();
   const day = today();
-  const code = useQuery({ queryKey: ["daily", day], queryFn: () => storyOfTheDay(day), staleTime: Infinity });
+  const code = useQuery({ queryKey: ["daily", day, i18n.resolvedLanguage], queryFn: () => storyOfTheDay(day), staleTime: Infinity });
   const story = useQuery({
     queryKey: ["story", code.data, i18n.resolvedLanguage],
     queryFn: () => storyDetail(code.data as string),
     enabled: !!code.data,
     staleTime: Infinity,
   });
+  const navigate = useNavigate();
+  const [rolling, setRolling] = useState(false);
+  const another = async () => {
+    setRolling(true);
+    try {
+      const picked = await randomStory();
+      if (picked) navigate(routes.story(picked));
+    } finally {
+      setRolling(false);
+    }
+  };
   const s = story.data;
   if (code.isError || story.isError || code.data === null) return null;
   const lang = (i18n.resolvedLanguage || "en").split("-")[0];
@@ -159,7 +151,6 @@ function Daily() {
           </Link>
           <div className="daily__text">
             <p className="daily__meta">
-              <Code>{s.storycode}</Code>
               {s.date && <span>{s.date.slice(0, 4)}</span>}
               {s.pages && <span>{t("story.pagesN", { n: s.pages })}</span>}
             </p>
@@ -180,11 +171,14 @@ function Daily() {
                 ))}
               </p>
             )}
-            {desc && <InducksText text={desc.text} className="daily__desc" />}
-            <div>
+            {desc && <InducksText text={desc.text} names={new Map(s.characters.map((c) => [c.code, c.name]))} className="daily__desc" />}
+            <div className="daily__actions">
               <ButtonLink to={routes.story(s.storycode)} variant="secondary">
                 {t("home.dailyOpen")}
               </ButtonLink>
+              <Button variant="ghost" icon={<Dices size={17} />} onClick={another} disabled={rolling}>
+                {t("home.random")}
+              </Button>
             </div>
           </div>
         </article>
@@ -196,134 +190,40 @@ function Daily() {
 function Latest() {
   const { t } = useTranslation();
   const country = useHomeCountry();
-  const list = useQuery({
-    queryKey: ["latest", country, 18],
-    queryFn: () => latestIssues(country, 18),
-    staleTime: Infinity,
-  });
-  const all = useQuery({ queryKey: ["countries"], queryFn: countries, staleTime: Infinity });
-  const options = useMemo(
-    () =>
-      (all.data ?? [])
-        .map((c) => ({ code: c.code, name: countryName(c.code, c.name) }))
-        .sort((a, b) => a.name.localeCompare(b.name)),
-    [all.data],
-  );
+  const list = useQuery({ queryKey: ["latest", country, 18], queryFn: () => latestIssues(country, 18), staleTime: Infinity });
   return (
     <Section
       id="latest"
-      title={t("home.latest")}
+      title={t("home.latest", { country: countryName(country) })}
       aside={
-        <Select
-          aria-label={t("home.country")}
-          value={country}
-          onChange={(e) => settings.set({ country: e.target.value })}
-        >
-          {!options.some((o) => o.code === country) && <option value={country}>{countryName(country)}</option>}
-          {options.map((o) => (
-            <option key={o.code} value={o.code}>
-              {o.name}
-            </option>
-          ))}
-        </Select>
+        <Link className="link" to={routes.magazines()}>
+          {t("home.allMagazines")}
+        </Link>
       }
     >
-      {list.isError && <ErrorState error={list.error} retry={() => list.refetch()} />}
-      <div className="issue-shelf">
-        {(list.data ?? Array.from({ length: 8 }, () => null)).map((it, i) =>
-          it ? (
-            <Link key={it.issuecode} to={routes.issue(it.issuecode, it.publicationcode)} className="issue-tile">
-              <Cover img={it.img} alt="" seed={it.issuecode} />
-              <span className="issue-tile__title">
-                {it.publicationTitle} <span className="num">{it.number}</span>
-              </span>
-              <span className="issue-tile__date">{formatDate(it.date, "short")}</span>
-            </Link>
-          ) : (
-            <div className="issue-tile" key={i}>
-              <Skeleton w="100%" h={190} r={3} />
-              <Skeleton w="80%" h={12} />
-            </div>
-          ),
-        )}
-      </div>
+      {list.isError ? <ErrorState error={list.error} retry={() => list.refetch()} /> : <IssueShelf list={list.data} />}
     </Section>
   );
 }
 
-function Anniversary() {
+/** Le même mois, il y a vingt, trente, quarante, cinquante ans : le kiosque de son enfance. */
+function Newsstand() {
   const { t, i18n } = useTranslation();
-  const [years, setYears] = useState<"25" | "50" | "75">("75");
-  // Section du bas de page : interrogée seulement quand on s'en approche.
-  const [ref, inView] = useInView<HTMLDivElement>();
-  const data = useQuery({
-    queryKey: ["anniversary", years],
-    queryFn: () => anniversary(Number(years), 10),
-    staleTime: Infinity,
-    enabled: inView,
-  });
+  const country = useHomeCountry();
+  const list = useQuery({ queryKey: ["newsstand", country, today().slice(0, 7)], queryFn: () => newsstand(country), staleTime: Infinity });
+  if (!list.data?.length) return null;
   const month = new Intl.DateTimeFormat(i18n.resolvedLanguage, { month: "long" }).format(new Date());
+  const ages = [...new Set(list.data.map((x) => x.age))];
   return (
-    <Section
-      id="anniversary"
-      title={t("home.anniversary", { years, month })}
-      aside={
-        <Segmented
-          label={t("home.anniversaryChoice")}
-          value={years}
-          onChange={setYears}
-          items={[
-            { value: "25", label: t("home.yearsAgo", { n: 25 }) },
-            { value: "50", label: t("home.yearsAgo", { n: 50 }) },
-            { value: "75", label: t("home.yearsAgo", { n: 75 }) },
-          ]}
-        />
-      }
-    >
-      <div ref={ref}>
-        {data.data && data.data.sids.length === 0 ? (
-          <p className="muted">{t("home.anniversaryNone")}</p>
-        ) : (
-          <StoryShelf sids={data.data?.sids ?? []} />
-        )}
+    <Section id="newsstand" title={t("home.newsstand", { month })}>
+      <div className="newsstand">
+        {ages.map((age) => (
+          <div key={age}>
+            <h3>{t("home.yearsAgo", { n: age })}</h3>
+            <IssueShelf list={list.data.filter((x) => x.age === age)} />
+          </div>
+        ))}
       </div>
-    </Section>
-  );
-}
-
-function ExploreList() {
-  const { t } = useTranslation();
-  const info = useQuery({ queryKey: ["dbinfo"], queryFn: dbInfo, staleTime: Infinity });
-  const s = info.data?.stats;
-  const items = [
-    { to: routes.countries(), icon: Library, key: "publications", n: s ? t("home.n.publications", { n: formatNumber(s.publications), c: formatNumber(s.countries) }) : "" },
-    { to: routes.creators(), icon: PenLine, key: "creators", n: s ? t("home.n.creators", { n: formatNumber(s.creators) }) : "" },
-    { to: routes.characters(), icon: Bird, key: "characters", n: s ? t("home.n.characters", { n: formatNumber(s.characters) }) : "" },
-    { to: routes.universes(), icon: Orbit, key: "universes", n: t("nav.hint.universes") },
-    { to: routes.subseriesList(), icon: Layers, key: "series", n: t("nav.hint.series") },
-    { to: routes.collection(), icon: BookMarked, key: "collection", n: t("nav.hint.collection") },
-    { to: routes.lab(), icon: FlaskConical, key: "lab", n: t("nav.hint.lab") },
-  ];
-  return (
-    <Section id="explore" title={t("home.explore")}>
-      <ul className="explore-list">
-        {items.map((it) => {
-          const Icon = it.icon;
-          return (
-            <li key={it.key}>
-              <Link to={it.to}>
-                <span className="explore-list__icon">
-                  <Icon size={20} strokeWidth={1.8} />
-                </span>
-                <span>
-                  <strong>{t(`nav.${it.key}`)}</strong>
-                  <small>{it.n}</small>
-                </span>
-              </Link>
-            </li>
-          );
-        })}
-      </ul>
     </Section>
   );
 }
@@ -333,10 +233,9 @@ export default function Home() {
     <Page>
       <Hero />
       <Daily />
-      <DuckdlePromo />
       <Latest />
-      <Anniversary />
-      <ExploreList />
+      <Newsstand />
+      <DuckdlePromo />
     </Page>
   );
 }

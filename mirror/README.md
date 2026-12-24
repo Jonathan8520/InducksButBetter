@@ -15,9 +15,10 @@ troisième source qui ne dépend de personne : une copie de **toutes les images 
   User-Agent qui renvoie vers la page « À propos ». Si Inducks ne répond pas, il attend ; une
   image introuvable est redemandée une semaine plus tard ; sous 8 Go libres, il s'arrête.
 - Caddy sert les fichiers en lecture seule : `/i/<site>/<chemin>.webp` et `/status.json`.
-- Le site lit `/status.json` au chargement. Tant que la copie n'a pas parcouru toute la liste une
-  fois (`"complete": true`), elle n'est qu'un dernier recours ; ensuite, elle sert en premier pour
-  les vignettes. Injoignable, elle ne ralentit rien (4 s au plus, une fois par visite).
+- Le site ne lit `/status.json` que si Inducks ne sert pas une image, ou reste muet quelques secondes.
+  Tant que la copie n'a pas parcouru toute la liste une fois (`"complete": true`), elle n'est qu'un
+  dernier recours ; ensuite, elle passe avant Duck Database pour les vignettes. Injoignable, elle ne
+  ralentit rien (4 s au plus, une fois par visite).
 
 ## Installer ou mettre à jour
 

@@ -30,8 +30,8 @@ def check(label: str, ok: bool, detail: str = "") -> None:
 #: Tables assez grosses pour qu'un parcours complet soit inacceptable.
 BIG = {
     "story", "story_title", "story_search", "story_pub", "story_country", "story_job",
-    "story_char", "story_desc", "story_version", "toc", "issue", "character_story",
-    "person_story", "person_issue", "story_code", "story_memory", "name_index",
+    "story_char", "toc", "issue", "character_story",
+    "person_story", "story_code", "story_memory", "name_index",
 }
 
 #: Requêtes chaudes (forme identique à celles de src/data/*.ts).
@@ -56,7 +56,7 @@ HOT = {
         "SELECT rowid FROM fts_desc WHERE fts_desc MATCH ? LIMIT 6000", ['"lemming"*']),
     "souvenir : candidates": ("SELECT * FROM story_memory WHERE rank IN (1, 2, 3)", []),
     "nom exact": (
-        "SELECT code, name, stories FROM name_index WHERE norm = ? AND kind = 'c' ORDER BY stories DESC LIMIT 1",
+        "SELECT code, name, weight FROM name_index WHERE norm = ? AND kind = 'c' ORDER BY weight DESC LIMIT 1",
         ["picsou"]),
     "code d'histoire": (
         "SELECT sid FROM story_code WHERE code >= ? AND code < ? LIMIT 6", ["wos386", "wos386￿"]),
@@ -66,7 +66,7 @@ HOT = {
     "parues tel mois, les plus publiées": (
         "SELECT sid FROM story_search WHERE date >= ? AND date < ? AND kind IN ('n', 'k') "
         "ORDER BY pubs DESC LIMIT 10", ["1950-10", "1950-10~"]),
-    "histoire du jour": ("SELECT storycode FROM story_pick WHERE n = ?", [42]),
+    "histoire du jour": ("SELECT storycode FROM story_pick WHERE lang = ? AND n = ?", ["fr", 42]),
     "recherche sans critère": (
         "SELECT s.sid FROM story_search s WHERE s.kind = 'n' ORDER BY s.pubs DESC, s.sid LIMIT 30", []),
     "filtres, les plus récentes": (
@@ -80,8 +80,8 @@ HOT = {
     "noms de personnages": (
         "SELECT code, lang, name FROM character_label WHERE code IN ('US', 'DD') AND lang IN ('fr', '')", []),
     "titres de publications": ("SELECT code, title FROM publication_label WHERE code IN ('fr/PM', 'it/TL')", []),
-    "numéros indexés par une personne": (
-        "SELECT * FROM person_issue WHERE code = ? AND job = 'i' ORDER BY date DESC LIMIT 48", ["CB"]),
+    "auteurs d'un pays": (
+        "SELECT code FROM person WHERE nationality = ? AND prints > 0 ORDER BY prints DESC LIMIT 60", ["fr"]),
 }
 
 
@@ -109,7 +109,21 @@ def main() -> int:
     check("document de fiche", len(d.get("titles") or {}) > 10 and len(d.get("chars") or []) >= 3,
           f"{len(d.get('titles') or {})} titres, {len(d.get('chars') or [])} personnages")
     row = one("SELECT name, stories FROM person WHERE code = 'CB'")
-    check("Carl Barks", bool(row) and row[1] > 1000, str(row))
+    # Des histoires, pas ses couvertures ni les articles sur lui : le nombre affiché partout.
+    check("Carl Barks", bool(row) and 850 < row[1] < 950, str(row))
+    row = one("SELECT name FROM person WHERE prints > 0 AND code <> '?' ORDER BY prints DESC LIMIT 1")
+    check("auteur le plus publié", bool(row) and row[0] == "Carl Barks", str(row))
+    for lang in ("fr", "en", "de", "it", "es", "pt-br", "nl"):
+        n = one(f"SELECT COUNT(*) FROM story_pick WHERE lang = '{lang}'")[0]
+        check(f"histoires du jour, {lang}", n >= 365, str(n))
+    n = one("SELECT COUNT(*) FROM saga WHERE lang = 'fr'")[0]
+    check("sagas en français", n > 50, str(n))
+    n = one("SELECT COUNT(*) FROM newsstand WHERE countrycode = 'fr'")[0]
+    check("en kiosque autrefois", n >= 8, str(n))
+    row = one("SELECT t.title FROM story s JOIN story_title t ON t.sid = s.sid AND t.lang = 'fr' WHERE s.storycode = 'AR 102'")
+    check("titre le plus connu, pas le plus vieux", bool(row) and row[0].lower().startswith("le fils du soleil"), str(row))
+    row = one("SELECT s.date FROM character c JOIN story s ON s.sid = c.first_sid WHERE c.code = 'DD'")
+    check("première apparition de Donald", bool(row) and row[0].startswith("1934"), str(row))
     row = one("SELECT COUNT(*) FROM toc WHERE issuecode = 'fr/PM  272'")
     check("sommaire de Picsou Magazine 272", row[0] > 3, str(row[0]))
     hits = db.execute(
@@ -119,16 +133,34 @@ def main() -> int:
     check("recherche d'auteur (trigrammes)", hits > 0, f"{hits} résultats")
     for name, code in (("geo trouvetou", "GY"), ("prof pardal", "GY"), ("riri", "HDL"), ("fifi", "HDL"),
                        ("june", "AMJ"), ("tic et tac", "CD"), ("horace", "HH"), ("blanche neige", "SW")):
-        row = one(f"SELECT code FROM name_index WHERE norm = '{name}' AND kind = 'c' ORDER BY stories DESC")
+        row = one(f"SELECT code FROM name_index WHERE norm = '{name}' AND kind = 'c' ORDER BY weight DESC")
         check(f"nom d'un personnage : {name}", bool(row) and row[0] == code, str(row))
-    row = one("SELECT code FROM name_index WHERE norm = 'barks' AND kind = 'p' ORDER BY stories DESC")
+    row = one("SELECT code FROM name_index WHERE norm = 'barks' AND kind = 'p' ORDER BY weight DESC")
     check("nom de famille d'un auteur", bool(row) and row[0] == "CB", str(row))
-    # Classement par rôle, comparé au même compte refait à la main.
-    row = one("SELECT other, total FROM character_top WHERE code = 'GY' AND kind = 'artist' AND rank = 1")
-    ref = one("SELECT j.personcode, COUNT(DISTINCT x.sid) AS n FROM story_char c JOIN story x ON x.sid = c.sid "
-              "JOIN story_job j ON j.sid = c.sid AND j.role = 'a' "
-              "WHERE c.charactercode = 'GY' AND x.kind IN ('n', 'k') GROUP BY 1 ORDER BY n DESC LIMIT 1")
-    check("premier dessinateur d'un personnage", bool(row) and tuple(row) == tuple(ref), str(tuple(row or ())))
+    row = one("SELECT code FROM name_index WHERE norm = 'van horn' AND kind = 'p' ORDER BY weight DESC")
+    check("nom de famille à particule", bool(row) and row[0] == "WVH", str(row))
+    row = one("SELECT name FROM character_label WHERE code = 'US' AND lang = 'pt-br'")
+    check("noms en portugais", bool(row) and "Patinhas" in row[0], str(row))
+    n = one("SELECT COUNT(*) FROM character_label WHERE name LIKE '%\\,%'")[0]
+    check("noms sans échappement", n == 0, str(n))
+    for word in ("oeufs", "strasse"):
+        n = one(f"SELECT COUNT(*) FROM fts_story WHERE fts_story MATCH '{word}'")[0]
+        check(f"mot tapé sans lettre spéciale : {word}", n >= 10, str(n))
+    # Classements, comparés au même compte refait à la main.
+    for label, key, ref in (
+        ("premier dessinateur de Géo Trouvetou", ("character", "GY", "stories", "artist"),
+         "SELECT j.personcode, COUNT(DISTINCT x.sid) AS n FROM story_char c JOIN story x ON x.sid = c.sid "
+         "JOIN story_job j ON j.sid = c.sid AND j.role = 'a' "
+         "WHERE c.charactercode = 'GY' AND x.kind IN ('n', 'k') GROUP BY 1 ORDER BY n DESC LIMIT 1"),
+        ("premier pays de Dingo", ("character", "GO", "stories", "country"),
+         "SELECT p.countrycode, COUNT(*) AS n FROM story_country p JOIN story x ON x.sid = p.sid "
+         "WHERE x.kind IN ('n', 'k') AND p.sid IN (SELECT sid FROM story_char WHERE charactercode = 'GO') "
+         "GROUP BY 1 ORDER BY n DESC LIMIT 1"),
+    ):
+        row = one("SELECT other, total FROM ranking WHERE scope = '%s' AND code = '%s' AND what = '%s' "
+                  "AND \"by\" = '%s' AND rank = 1" % key)
+        want = one(ref)
+        check(label, bool(row) and tuple(row) == tuple(want), str(tuple(row or ())))
     row = one("SELECT m.title, m.chars, m.text FROM fts_desc f JOIN story_memory m ON m.rank = f.rowid "
               "WHERE fts_desc MATCH '\"flipism\"' ORDER BY m.rank LIMIT 1")
     check("histoire retrouvée par son résumé", bool(row) and row[0] == "Flip Decision" and "|DD|" in row[1] and bool(row[2]), str(row)[:80])

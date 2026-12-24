@@ -1,6 +1,6 @@
 import { Share2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { IconButton } from "./ui/Button";
+import { Button } from "./ui/Button";
 import { ui } from "../lib/ui";
 
 /** Partage natif sur téléphone, copie du lien ailleurs. */
@@ -24,8 +24,8 @@ export function ShareButton({ title }: { title: string }) {
     }
   };
   return (
-    <IconButton label={t("common.share")} onClick={share}>
-      <Share2 size={17} />
-    </IconButton>
+    <Button size="sm" icon={<Share2 size={15} />} onClick={share}>
+      {t("common.share")}
+    </Button>
   );
 }

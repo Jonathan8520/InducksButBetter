@@ -47,15 +47,8 @@ describe("/api/ask", () => {
 
   it("garde une bonne réponse, sans se laisser tromper par un champ en trop", async () => {
     await post({ task: "plan", q: "Les histoires de Picsou" });
-    await post({ task: "plan", q: "  les histoires  de picsou ", hints: "bruit", autre: 1 });
+    await post({ task: "plan", q: "  les histoires  de picsou ", candidates: ["bruit"], autre: 1 });
     expect(calls).toHaveLength(1);
-  });
-
-  it("corrige deux erreurs différentes par deux réponses différentes", async () => {
-    reply = () => ({ response: "```sql\nSELECT 1\n```" });
-    await post({ task: "sql", q: "n", previous: "SELECT x", error: "no such column: x" });
-    await post({ task: "sql", q: "n", previous: "SELECT x", error: "no rows" });
-    expect(calls).toHaveLength(2);
   });
 
   it("fait partir le modèle suivant quand le premier tarde", async () => {
@@ -74,7 +67,7 @@ describe("/api/ask", () => {
     expect(await status({ task: "plan", q: "z", x: "a".repeat(30_000) })).toBe(413);
     expect(await status("pas du json")).toBe(400);
     expect(await status("null")).toBe(400);
-    expect(await status({ task: "autre", q: "z" })).toBe(400);
+    expect(await status({ task: "sql", q: "z" })).toBe(400);
     expect(calls).toHaveLength(0);
     expect(await status({ task: "plan", q: "z" }, { "sec-fetch-site": "same-origin" })).toBe(200);
   });

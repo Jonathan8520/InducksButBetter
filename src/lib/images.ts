@@ -65,6 +65,7 @@ const MIRROR_RECHECK_AFTER = 8;
 const DOWN_FOR_MS = 5 * 60_000;
 const DOWN_KEY = "ibb.inducksDownUntil";
 let inducksFailures = 0;
+let inducksAnswered = false;
 let inducksDownUntil = (() => {
   try {
     return Number(sessionStorage.getItem(DOWN_KEY)) || 0;
@@ -106,9 +107,9 @@ function notifyDown() {
   downListeners.forEach((listener) => listener());
 }
 
-// Notre copie : son état (status.json) est lu au chargement. Tant qu'elle n'a pas répondu,
-// elle passe en dernier ; tant qu'elle n'a pas fini de se remplir (« complete »), elle reste
-// un dernier recours. Après plusieurs échecs d'affilée, on relit simplement son état.
+// Notre copie : son état (status.json) n'est lu qu'à la première image qu'Inducks ne sert pas, ou
+// s'il reste muet. Tant qu'elle n'a pas répondu, ou pas fini de se remplir (« complete »), elle
+// n'est qu'un dernier recours. Après plusieurs échecs d'affilée, on relit simplement son état.
 type MirrorState = "unknown" | "up" | "down";
 let mirrorState: MirrorState = "unknown";
 let mirrorComplete = false;
@@ -142,6 +143,11 @@ export function probeMirror(fetcher: typeof fetch = (...args) => fetch(...args))
   return probing;
 }
 
+/** Une connexion qui pend n'échoue pas : sans une seule image après quelques secondes, on interroge notre copie. */
+export function probeIfSilent() {
+  if (!inducksAnswered && mirrorState === "unknown") void probeMirror();
+}
+
 /** Signale qu'une image a fini de charger (ou a échoué), pour suivre l'état des sources. */
 export function reportImage(src: string, ok: boolean, now = Date.now()) {
   if (isMirrorUrl(src)) {
@@ -154,11 +160,14 @@ export function reportImage(src: string, ok: boolean, now = Date.now()) {
   }
   if (!isInducksUrl(src)) return;
   if (ok) {
+    inducksAnswered = true;
     inducksFailures = 0;
     if (inducksDownUntil) setDownUntil(0);
     return;
   }
   inducksFailures += 1;
+  // Tant qu'Inducks répond, personne n'interroge notre copie.
+  if (mirrorState === "unknown") void probeMirror();
   if (inducksFailures < DOWN_AFTER) return;
   const wasDown = now < inducksDownUntil;
   setDownUntil(now + DOWN_FOR_MS);

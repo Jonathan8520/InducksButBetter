@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { ftsTrigram, ftsWords, highlight, norm, packCode, nameKey } from "../text";
+import { ftsTrigram, ftsWords, norm, packCode, nameKey } from "../text";
 import { decodeSegment, routes, splitIssue } from "../routes";
-import { parseCollection } from "../collection";
-import { extractJson, extractSql, isReadOnly, repairSql } from "../ai";
+import { extractJson } from "../ai";
 import { closestInQuestion, plotWords, readPlan } from "../plan";
 import { buildMessages } from "../../../functions/_lib/askPrompt";
 import { bestKind, groupKindCounts, isKindFilter, kindSql } from "../kinds";
@@ -32,14 +31,10 @@ describe("text", () => {
     expect(packCode("W OS  386-02")).toBe("wos386-02");
   });
   it("produit des requêtes FTS sans opérateur injectable", () => {
-    expect(ftsWords('Only a "poor" OR man*')).toBe('"only" "a" "poor" "or" "man"*');
+    expect(ftsWords('Only a "poor" OR man*')).toBe('"only" "poor" "or" "man"*');
     expect(ftsWords("  ")).toBeNull();
     expect(ftsTrigram("ro")).toBeNull();
     expect(ftsTrigram('Don "Rosa"')).toBe('"don  rosa"'.replace("  ", " "));
-  });
-  it("surligne sans tenir compte des accents", () => {
-    const parts = highlight("Le Trésor de Picsou", "tresor");
-    expect(parts.find((p) => p.hit)?.text).toBe("Trésor");
   });
 });
 
@@ -56,35 +51,6 @@ describe("routes", () => {
   });
 });
 
-describe("collection", () => {
-  it("lit l'export Inducks en conservant le remplissage intérieur", () => {
-    const text = "country^entrycode^type^comment\nfr^PM  272^^\nbe^MMN   8^digital^\nfr^PM  272^digital^\nfr/JM 3000\n";
-    expect(parseCollection(text)).toEqual(["fr/PM  272", "be/MMN   8", "fr/JM 3000"]);
-  });
-});
-
-describe("assistant", () => {
-  it("extrait une requête d'une réponse en Markdown", () => {
-    expect(extractSql("Voici :\n```sql\nSELECT 1;\n```")).toBe("SELECT 1");
-    expect(extractSql("pas de requête")).toBeNull();
-    // Un point-virgule entre guillemets n'arrête pas la requête ; un bloc coupé n'en est pas une.
-    expect(extractSql("```sql\nSELECT GROUP_CONCAT(name, '; ') FROM person; SELECT 2\n```")).toBe("SELECT GROUP_CONCAT(name, '; ') FROM person");
-    expect(extractSql("```sql\nSELECT name FROM per")).toBeNull();
-  });
-  it("refuse toute écriture", () => {
-    expect(isReadOnly("SELECT * FROM story")).toBe(true);
-    expect(isReadOnly("WITH a AS (SELECT 1) SELECT * FROM a")).toBe(true);
-    expect(isReadOnly("DROP TABLE story")).toBe(false);
-    expect(isReadOnly("SELECT 1; DELETE FROM story")).toBe(false);
-    expect(isReadOnly("SELECT 'drop table' AS x")).toBe(true);
-    expect(isReadOnly("SELECT REPLACE(title, 'a', 'b') FROM story")).toBe(true);
-    expect(repairSql("SELECT * FROM character_top WHERE code='CB' AND kind = 'character'")).toBe("SELECT * FROM person_top WHERE code='CB' AND kind = 'character'");
-    expect(repairSql("SELECT * FROM character_top WHERE code='GY' AND kind = 'artist'")).toContain("character_top");
-    expect(isReadOnly("REPLACE INTO story VALUES (1)")).toBe(false);
-    expect(isReadOnly("WITH a AS (SELECT 1) REPLACE INTO story SELECT * FROM a")).toBe(false);
-  });
-});
-
 describe("graphique par année", () => {
   it("comble les années vides et ignore les valeurs absurdes", async () => {
     const { parseYears } = await import("../years");
@@ -94,14 +60,6 @@ describe("graphique par année", () => {
       { year: 1952, n: 5 },
     ]);
     expect(parseYears(null)).toEqual([]);
-  });
-});
-
-describe("liste de manques", () => {
-  it("regroupe les numéros qui se suivent", async () => {
-    const { compactNumbers } = await import("../collection");
-    expect(compactNumbers(["1", "2", "3", "5", "7", "8", "HS 1", "9"])).toBe("1-3, 5, 7-8, HS 1, 9");
-    expect(compactNumbers([])).toBe("");
   });
 });
 
@@ -330,6 +288,12 @@ describe("fiche de critères de l'assistant", () => {
     expect(plan.pagesMin).toBeNull();
     expect(plan.sort).toBe("pages");
     expect(plan.number).toBe("300");
+  });
+
+  it("lit une question chiffrée : quoi compter, par quoi", () => {
+    const ask = (raw: Record<string, unknown>) => (({ kind, count, by }) => [kind, count, by])(readPlan({ kind: "stats", ...raw }));
+    expect(ask({ count: "covers", by: "artist" })).toEqual(["stats", "covers", "artist"]);
+    expect(ask({ by: "vaisselle" })).toEqual(["stats", "stories", null]);
   });
 
   it("prend plusieurs pays et signale ce qui dépasse", () => {

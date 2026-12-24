@@ -7,20 +7,20 @@ import { useMemo, useState } from "react";
 import { Link, Navigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { FlaskConical, SlidersHorizontal, TriangleAlert } from "lucide-react";
+import { SlidersHorizontal, TriangleAlert } from "lucide-react";
 import { Page } from "../components/page";
 import { AskBox, useExamples } from "../components/AskBox";
 import { StoryList, StoryRowSkeleton } from "../components/stories";
 import { WhereToRead } from "../components/WhereToRead";
-import { ResultTable } from "../components/ResultTable";
+import { Figure } from "../components/Figure";
 import { InducksText } from "../components/InducksText";
 import { ButtonLink } from "../components/ui/Button";
 import { Cover } from "../components/ui/Media";
 import { Empty, Spinner } from "../components/ui/States";
-import { answerOffline, answerQuestion, namedExactly, searchParams, sqlHints, type Answer, type Resolved, type Stage } from "../data/ask";
-import { askSql } from "../data/askSql";
+import { answerAlone, answerQuestion, namedExactly, searchParams, type Answer, type Resolved, type Stage } from "../data/ask";
 import { publicationsByName, series } from "../data/omni";
-import { searchStories, hasCriteria, type SearchFilters } from "../data/search";
+import { worksCount } from "../components/kinds";
+import { searchStories, hasCriteria, STORY_KINDS, type SearchFilters } from "../data/search";
 import { storyCards, storyDetail } from "../data/stories";
 import { characterNames } from "../data/names";
 import { formatDate, formatNumber } from "../lib/format";
@@ -33,19 +33,19 @@ async function direct(q: string) {
   // Une phrase entière n'est le nom de personne.
   // Un numéro s'ouvre tout seul (answerQuestion) : rien à proposer de plus.
   if (q.split(/\s+/).length > 5 || /\d$/.test(q)) return [];
-  const [names, publications, collections] = await Promise.all([namedExactly(q), publicationsByName(q, 1), series(q)]);
+  const [names, publications, collections] = await Promise.all([namedExactly(q), publicationsByName(q, 1, false), series(q)]);
   const key = nameKey(q);
   const out: { to: string; label: string; kind: string }[] = [];
   const local = await characterNames(names.characters.map((c) => c.code));
-  for (const c of names.characters) out.push({ to: routes.character(c.code), label: local.get(c.code) ?? c.name, kind: "characters" });
-  for (const p of names.people) out.push({ to: routes.creator(p.code), label: p.name, kind: "people" });
-  for (const p of publications) if (nameKey(p.title) === key) out.push({ to: routes.publication(p.code), label: p.title, kind: "publications" });
+  for (const c of names.characters) out.push({ to: routes.character(c.code), label: local.get(c.code) ?? c.name, kind: "character" });
+  for (const p of names.people) out.push({ to: routes.creator(p.code), label: p.name, kind: "creator" });
+  for (const p of publications) if (nameKey(p.title) === key) out.push({ to: routes.publication(p.code), label: p.title, kind: "publication" });
   for (const s of collections) if (nameKey(s.name) === key) out.push({ to: routes.subseries(s.code), label: s.name, kind: "series" });
   return out.slice(0, 4);
 }
 
 /** Les critères compris, en toutes lettres. */
-function Understood({ f, who }: { f: SearchFilters; who: Resolved }) {
+function Understood({ f, who, plain }: { f: SearchFilters; who: Resolved; plain?: boolean }) {
   const { t } = useTranslation();
   // Noms dans la langue du visiteur : « Picsou », pas « Uncle Scrooge ».
   const codes = who.characters.map((c) => c.code);
@@ -53,7 +53,7 @@ function Understood({ f, who }: { f: SearchFilters; who: Resolved }) {
   const chips: string[] = [];
   if (f.q) chips.push(`“${f.q}”`);
   const kinds = f.kinds ?? [];
-  if (kinds.length === 1 || (kinds.length > 1 && !kinds.includes("n"))) chips.push(kinds.map(kindLabel).join(", "));
+  if (kinds.length && kinds.join(",") !== STORY_KINDS.join(",")) chips.push(kinds.map(kindLabel).join(", "));
   for (const c of who.creators) chips.push(c.role === "any" ? c.name : `${c.name} (${t(c.role === "write" ? "search.roleWrite" : "search.roleDraw").toLowerCase()})`);
   for (const c of who.characters) chips.push(local.data?.get(c.code) ?? c.name);
   if (f.from || f.to) chips.push(f.from === f.to ? String(f.from) : `${f.from ?? "…"}–${f.to ?? "…"}`);
@@ -70,7 +70,7 @@ function Understood({ f, who }: { f: SearchFilters; who: Resolved }) {
           <li key={c}>{c}</li>
         ))}
       </ul>
-      {hasCriteria(f) && (
+      {hasCriteria(f) && !plain && (
         <Link className="understood__edit" to={routes.search(searchParams(f))}>
           <SlidersHorizontal size={16} aria-hidden /> {t("ask.edit")}
         </Link>
@@ -114,7 +114,7 @@ function BestStory({ sid }: { sid: number }) {
           <Link to={routes.story(s.storycode)}>{s.title || s.storycode}</Link>
         </h2>
         <p className="muted">{[s.original, s.people.slice(0, 2).map((p) => p.name).join(", "), s.date?.slice(0, 4)].filter(Boolean).join(" · ")}</p>
-        {desc && <InducksText text={desc.text} className="best__desc" />}
+        {desc && <InducksText text={desc.text} names={new Map(s.characters.map((c) => [c.code, c.name]))} className="best__desc" />}
         <WhereToRead sid={s.sid} total={s.pubs} compact />
         <div>
           <ButtonLink to={routes.story(s.storycode)} variant="primary">
@@ -123,48 +123,6 @@ function BestStory({ sid }: { sid: number }) {
         </div>
       </div>
     </article>
-  );
-}
-
-function StatsAnswer({ q, who }: { q: string; who: Resolved }) {
-  const { t } = useTranslation();
-  const hints = sqlHints(who);
-  const res = useQuery({
-    queryKey: ["ask-sql", q, hints],
-    queryFn: ({ signal }) => askSql(q, { hints, signal }),
-    staleTime: Infinity,
-    retry: false,
-  });
-  if (res.isPending) return <Thinking label={t("ask.counting")} />;
-  // De qui parle le tableau : un homonyme se voit tout de suite.
-  const about = (
-    <>
-      {(who.characters.length > 0 || who.creators.length > 0) && <Understood f={{}} who={who} />}
-      <Unknown names={who.unknown} />
-    </>
-  );
-  const a = res.data;
-  if (!a?.result?.rows.length) {
-    return (
-      <>
-      {about}
-      <Empty title={t("ask.noStats")} action={a && <ButtonLink to={`${routes.lab()}?sql=${encodeURIComponent(a.sql)}`}>{t("ask.openLab").replace(/^./, (c) => c.toUpperCase())}</ButtonLink>}>
-        {t("ask.noStatsHint")}
-      </Empty>
-      </>
-    );
-  }
-  return (
-    <div className="ask-stats">
-      {about}
-      <ResultTable result={a.result} friendly />
-      <p className="muted ask-stats__note">
-        {t("ask.checkSql")}{" "}
-        <Link className="link" to={`${routes.lab()}?sql=${encodeURIComponent(a.sql)}`}>
-          <FlaskConical size={14} aria-hidden /> {t("ask.openLab")}
-        </Link>
-      </p>
-    </div>
   );
 }
 
@@ -179,10 +137,25 @@ function Thinking({ label }: { label: string }) {
 function Result({ q, a }: { q: string; a: Answer }) {
   const { t } = useTranslation();
   if (a.type === "story") return <Navigate to={routes.story(a.storycode)} replace />;
+  if (a.type === "creator") return <Navigate to={routes.creator(a.code)} replace />;
+  if (a.type === "character") return <Navigate to={routes.character(a.code)} replace />;
   if (a.type === "issues") {
     // Un seul numéro porte ce nom : autant l'ouvrir.
     if (a.sure) return <Navigate to={routes.issue(a.issues[0].issuecode, a.issues[0].publicationcode)} replace />;
-    if (!a.issues.length) return <Empty title={t("ask.noIssue", { what: a.what })}>{t("ask.noIssueHint")}</Empty>;
+    if (!a.issues.length) {
+      return (
+        <Empty
+          title={t("ask.noIssue", { what: a.what })}
+          action={
+            <ButtonLink to={a.of ? routes.publication(a.of.code) : routes.magazines()} variant="primary">
+              {a.of?.title ?? t("nav.publications")}
+            </ButtonLink>
+          }
+        >
+          {t("ask.noIssueHint")}
+        </Empty>
+      );
+    }
     return (
       <>
       {a.of && (
@@ -206,14 +179,23 @@ function Result({ q, a }: { q: string; a: Answer }) {
       </>
     );
   }
-  if (a.type === "stats") return <StatsAnswer q={q} who={a.resolved} />;
+  if (a.type === "figure") {
+    const { filters } = a.resolved;
+    return (
+      <>
+        <Understood f={filters} who={a.resolved} plain />
+        <Figure figure={a.figure} hrefForYear={a.figure.what === "stories" ? (y) => routes.search(searchParams({ ...filters, from: String(y), to: String(y), sort: "pubs" })) : undefined} />
+      </>
+    );
+  }
   if (a.type === "memory") {
     const [first, ...rest] = a.sids;
     return (
       <>
         <div className="ask-head">
           <p className="ask-verdict">{t(a.best ? "ask.found" : "ask.maybe")}</p>
-          <Understood f={a.resolved.filters} who={a.resolved} />
+          {/* Un souvenir ne se résume pas à des critères : pas de lien pour les changer. */}
+          <Understood f={a.resolved.filters} who={a.resolved} plain />
           <Unknown names={a.resolved.unknown} />
         </div>
         <BestStory sid={first} />
@@ -237,9 +219,10 @@ function Result({ q, a }: { q: string; a: Answer }) {
   return (
     <>
       <div className="ask-head">
-        <p className="ask-verdict">{a.total ? t(a.capped ? "search.countCapped" : "search.count", { count: a.total, n: formatNumber(a.total) }) : t("search.noResults")}</p>
+        <p className="ask-verdict">{a.total ? (a.capped ? t("search.countCapped", { count: a.total, n: formatNumber(a.total) }) : worksCount(t, a.filters.kinds, a.total)) : t("search.noResults")}</p>
         <Understood f={a.filters} who={a.resolved} />
         <Unknown names={a.resolved.unknown} />
+        {a.uncounted && <p className="ask-warning">{t("ask.uncounted")}</p>}
       </div>
       {a.total > 0 ? <StoryList sids={a.sids} /> : <p className="muted">{t("ask.noneHint")}</p>}
       {a.total > a.sids.length && (
@@ -286,7 +269,7 @@ export default function Ask() {
         return await answerQuestion(q, signal, setStage);
       } catch (err) {
         // Sans assistant, les noms et les numéros se reconnaissent quand même.
-        const known = signal.aborted ? null : await answerOffline(q);
+        const known = signal.aborted ? null : await answerAlone(q);
         if (!known) throw err;
         return known;
       }
@@ -310,7 +293,7 @@ export default function Ask() {
           {quick.data.map((d) => (
             <li key={d.to}>
               <Link to={d.to}>
-                <strong>{d.label}</strong> <span className="muted">{t(`palette.groups.${d.kind}`)}</span>
+                <strong>{d.label}</strong> <span className="muted">{t(`suggest.${d.kind}`)}</span>
               </Link>
             </li>
           ))}
@@ -326,6 +309,9 @@ export default function Ask() {
               </li>
             ))}
           </ul>
+          <Link className="understood__edit" to={routes.search()}>
+            <SlidersHorizontal size={16} aria-hidden /> {t("nav.search")}
+          </Link>
         </div>
       ) : answer.isPending || quick.isPending ? (
         <>

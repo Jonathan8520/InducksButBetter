@@ -80,28 +80,3 @@ export function country(code: string): Promise<CountryRow | null> {
     [code],
   );
 }
-
-export interface PublisherDetail {
-  id: string;
-  name: string;
-  issues: number;
-  publications: number;
-  list: (PublicationRow & { pubIssues: number; pubFirst: string | null; pubLast: string | null })[];
-}
-
-export async function publisherDetail(id: string): Promise<PublisherDetail | null> {
-  const p = await one<{ id: string; name: string; issues: number; publications: number }>(
-    "SELECT id, name, issues, publications FROM publisher WHERE id = ?",
-    [id],
-  );
-  if (!p) return null;
-  const list = await rows<PublicationRow & { pubIssues: number; pubFirst: string | null; pubLast: string | null }>(
-    `SELECT p.code, p.countrycode, p.lang, p.title, p.size, p.comment, p.circulation, p.fake,
-            p.issues, p.first, p.last, p.img,
-            x.issues AS pubIssues, x.first AS pubFirst, x.last AS pubLast
-     FROM publisher_publication x JOIN publication p ON p.code = x.code
-     WHERE x.publisherid = ? ORDER BY x.issues DESC`,
-    [id],
-  );
-  return { ...p, list };
-}

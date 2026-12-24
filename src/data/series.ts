@@ -1,15 +1,15 @@
 import { one, rows } from "../db/client";
 import { groupKindCounts, kindSql, type KindCounts, type KindFilter } from "../lib/kinds";
 import { dataLanguages } from "../lib/inducks";
-import { ftsTrigram } from "../lib/text";
-import type { ListPage } from "./people";
+import { nameKey } from "../lib/text";
+import type { ListOrder } from "../components/StoriesSection";
+import { listOrder, type ListPage } from "./people";
 
 export interface SeriesRow {
   code: string;
   name: string;
   official: number | null;
   comment: string | null;
-  category: string | null;
   stories: number;
   first: string | null;
   last: string | null;
@@ -19,25 +19,7 @@ export interface SeriesRow {
 const COLUMNS = (lang: string) => `s.code,
   COALESCE((SELECT n.name FROM subseries_name n WHERE n.code = s.code AND n.lang = '${lang.replace(/'/g, "")}'
             ORDER BY n.preferred DESC LIMIT 1), s.name, s.code) AS name,
-  s.official, s.comment, s.category, s.stories, s.first, s.last, s.img`;
-
-export function seriesList(q = "", limit = 120): Promise<SeriesRow[]> {
-  const [lang] = dataLanguages();
-  const match = ftsTrigram(q);
-  if (match) {
-    return rows<SeriesRow>(
-      `SELECT ${COLUMNS(lang)} FROM subseries s
-       WHERE s.code IN (SELECT key FROM fts_subseries WHERE fts_subseries MATCH ?)
-       ORDER BY s.stories DESC LIMIT ?`,
-      [match, limit],
-    );
-  }
-  return rows<SeriesRow>(
-    `SELECT ${COLUMNS(lang)} FROM (SELECT * FROM subseries WHERE stories > 0
-       ORDER BY stories DESC LIMIT ?) s ORDER BY s.stories DESC`,
-    [limit],
-  );
-}
+  s.official, s.comment, s.stories, s.first, s.last, s.img`;
 
 export async function seriesDetail(code: string) {
   const [lang] = dataLanguages();
@@ -52,15 +34,14 @@ export async function seriesDetail(code: string) {
 
 export async function seriesStories(
   code: string,
-  opts: { order?: "asc" | "desc"; offset?: number; limit?: number; kind?: KindFilter },
+  opts: { order: ListOrder; offset?: number; limit?: number; kind?: KindFilter },
 ): Promise<ListPage> {
-  const order = opts.order === "desc" ? "DESC" : "ASC";
   const sql = kindSql(opts.kind);
   const kind = sql ? ` AND ${sql}` : "";
   const [list, total] = await Promise.all([
     rows<{ sid: number }>(
       `SELECT sid FROM subseries_story WHERE code = ?${kind}
-       ORDER BY CASE WHEN date = '' THEN 1 ELSE 0 END, date ${order}, sid LIMIT ? OFFSET ?`,
+       ORDER BY ${listOrder(opts.order, "(SELECT pubs FROM story_search s WHERE s.sid = subseries_story.sid)")} LIMIT ? OFFSET ?`,
       [code, opts.limit ?? 30, opts.offset ?? 0],
     ),
     one<{ n: number }>(`SELECT COUNT(*) AS n FROM subseries_story WHERE code = ?${kind}`, [code]),
@@ -76,4 +57,30 @@ export async function seriesKindCounts(code: string): Promise<KindCounts> {
       [code],
     ),
   );
+}
+
+export interface SagaRow {
+  code: string;
+  name: string;
+  total: number;
+  img: string | null;
+}
+
+let names: { lang: string; list: Promise<(SagaRow & { key: string })[]> } | null = null;
+
+/** Les sagas dont le nom contient ces mots. La liste d'une langue tient en une lecture, gardée ensuite. */
+export async function sagasNamed(q: string, limit: number): Promise<SagaRow[]> {
+  const key = nameKey(q);
+  const [lang] = dataLanguages();
+  if (key.length < 3) return [];
+  if (names?.lang !== lang) names = { lang, list: sagas(2000).then((all) => all.map((s) => ({ ...s, key: nameKey(s.name) }))) };
+  const { list } = names;
+  list.catch(() => (names = null));
+  return (await list).filter((s) => s.key.includes(key)).sort((a, b) => Number(b.key.startsWith(key)) - Number(a.key.startsWith(key))).slice(0, limit);
+}
+
+/** Les sagas parues chez le visiteur, les plus longues d'abord. */
+export function sagas(limit: number): Promise<SagaRow[]> {
+  const [lang] = dataLanguages();
+  return rows<SagaRow>("SELECT code, name, total, img FROM saga WHERE lang = ? ORDER BY total DESC, name LIMIT ?", [lang, limit]);
 }

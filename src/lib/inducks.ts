@@ -42,35 +42,19 @@ export function writersArtists(credits: Credit[]) {
   return { writers, artists };
 }
 
-/** Une personne avec la liste de ses rôles sur une histoire. */
-export function creditsByPerson(credits: Credit[]): { code: string; roles: Role[] }[] {
-  const map = new Map<string, Role[]>();
-  for (const c of credits) {
-    const roles = map.get(c.code) ?? [];
-    if (!roles.includes(c.role)) roles.push(c.role);
-    map.set(c.code, roles);
-  }
-  return [...map.entries()].map(([code, roles]) => ({
-    code,
-    roles: roles.sort((a, b) => ROLE_ORDER.indexOf(a) - ROLE_ORDER.indexOf(b)),
-  }));
-}
-
 export const roleLabel = (r: string) => i18n.t(`roles.${r}`, { defaultValue: r });
 
-/** « Scénario et dessin », « Crayonné, encrage »… */
+/** « Scénario et dessin », « Encrage »… Qui écrit et invente, qui dessine et encre : un seul mot pour les deux. */
 export function rolesLabel(roles: string[]): string {
   const set = new Set(roles);
-  const writes = set.has("p") || set.has("w");
-  const draws = set.has("a") || set.has("i");
-  if (set.has("p") && set.has("w") && set.has("a") && set.has("i")) return i18n.t("roles.all");
-  if (writes && draws && set.size === 4) return i18n.t("roles.all");
-  return roles.map((r) => roleLabel(r)).join(", ");
+  if (set.has("w")) set.delete("p");
+  if (set.has("a")) set.delete("i");
+  if (set.has("w") && set.has("a")) return i18n.t("roles.all");
+  return ROLE_ORDER.filter((r) => set.has(r)).map((r) => roleLabel(r)).join(", ");
 }
 
 // --- Types d'histoire ------------------------------------------------------------------
 
-export const KINDS = ["n", "k", "g", "c", "i", "t", "a", "f", "q", "P", "L"] as const;
 export const kindLabel = (k: unknown) =>
   typeof k === "string" && k ? i18n.t(`kinds.${k}`, { defaultValue: k }) : "";
 
@@ -131,14 +115,12 @@ export function languageName(code: unknown): string {
   return code;
 }
 
-/** Le pays d'un code de numéro ou de publication : « fr/PM  272 » -> « fr ». */
-export const countryOf = (code: string) => code.split("/")[0];
-
 /** « fr,it » → « France, Italie ». */
 export const countryNames = (codes: string | undefined) => (codes ?? "").split(",").filter(Boolean).map((c) => countryName(c)).join(", ");
 
 /** Langue des données préférée : celle de l'interface, avec quelques équivalences. */
 export function dataLanguages(): string[] {
   const lang = (i18n.resolvedLanguage || "en").split("-")[0];
-  return [lang, "en"];
+  // Le portugais des données est celui du Brésil : trois fois plus de titres et de noms.
+  return [lang === "pt" ? "pt-br" : lang, "en"];
 }

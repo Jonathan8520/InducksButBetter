@@ -1,5 +1,5 @@
 /**
- * Petits états persistants (réglages, collection), partagés via useSyncExternalStore.
+ * Petits états persistants (réglages, dernières fiches vues), partagés via useSyncExternalStore.
  * localStorage peut être indisponible (navigation privée, stockage bloqué) : chaque accès
  * est protégé, et l'application fonctionne simplement sans persistance.
  */
@@ -45,25 +45,16 @@ export function createStore<T extends object>(key: string, initial: T) {
 }
 
 export type Theme = "system" | "light" | "dark";
-export type AiProvider = "auto" | "groq" | "openrouter" | "mistral" | "gemini" | "off";
 
 export interface Settings {
   theme: Theme;
   /** Pays mis en avant (parutions récentes) ; vide = déduit de la langue. */
   country: string;
-  aiProvider: AiProvider;
-  aiKey: string;
-  aiModel: string;
-  showNetwork: boolean;
 }
 
 export const settings = createStore<Settings>("ibb.settings", {
   theme: "system",
   country: "",
-  aiProvider: "auto",
-  aiKey: "",
-  aiModel: "",
-  showNetwork: false,
 });
 
 export function applyTheme(theme: Theme) {

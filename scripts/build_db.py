@@ -58,8 +58,7 @@ ISV_TABLES = [
     "inducks_issuejob", "inducks_issuecollecting", "inducks_entryurl",
     "inducks_storycodes", "inducks_substory", "inducks_storyreference",
     "inducks_referencereason", "inducks_referencereasonname",
-    "inducks_statpersoncharacter", "inducks_statcharactercharacter",
-    "inducks_statpersonperson", "inducks_herocharacter", "inducks_storyurl", "inducks_site",
+    "inducks_herocharacter", "inducks_storyurl", "inducks_site",
 ]
 
 #: Index de travail sur la base de staging (accélèrent la construction, non publiés).
@@ -97,10 +96,21 @@ def norm(text):
     """Minuscules sans accents — la même transformation que src/lib/text.ts côté client."""
     if text is None:
         return None
-    return "".join(
+    plain = "".join(
         c for c in unicodedata.normalize("NFD", str(text).casefold())
         if not unicodedata.combining(c)
     )
+    # « œufs » se tape « oeufs » : le clavier français n'a pas de œ.
+    return plain.replace("œ", "oe").replace("æ", "ae")
+
+
+def spell(text):
+    """Les lettres que FTS5 ne ramène pas à leur forme tapée (il s'occupe des accents) : comme norm()."""
+    if text is None:
+        return None
+    for letter, typed in (("œ", "oe"), ("Œ", "OE"), ("æ", "ae"), ("Æ", "AE"), ("ß", "ss")):
+        text = text.replace(letter, typed)
+    return text
 
 
 def namekey(text):
@@ -112,6 +122,18 @@ def namekey(text):
 def lastword(text):
     """Dernier mot d'un nom normalisé : « carl barks » -> « barks »."""
     return (text or "").split(" ")[-1]
+
+
+PARTICLES = {"van", "von", "de", "del", "della", "dalla", "di", "da", "den", "der", "ten", "ter", "le", "la", "du", "des", "mac", "san"}
+
+
+def longname(text):
+    """Nom de famille à particule : « william van horn » -> « van horn » ; None s'il n'y en a pas."""
+    words = (text or "").split(" ")
+    at = len(words) - 1
+    while at > 1 and words[at - 1] in PARTICLES:
+        at -= 1
+    return " ".join(words[at:]) if at < len(words) - 1 else None
 
 
 def pack(code):
@@ -145,7 +167,8 @@ def iter_rows(path: str, ncols: int):
                 row += [""] * (ncols - len(row))
             elif len(row) > ncols:
                 row = row[:ncols]
-            yield [v if v != "" else None for v in row]
+            # « Huey\\, Dewey and Louie » : l'export échappe parfois une ponctuation.
+            yield [(v.replace("\\,", ",").replace("\\!", "!") if "\\" in v else v) if v != "" else None for v in row]
 
 
 def build_staging(isv_dir: str, path: str) -> None:
@@ -371,18 +394,43 @@ step("story_text", """
     LEFT JOIN _ver v ON v.svc = r.svc
     WHERE NULLIF(st.storycomment, '') IS NOT NULL OR NULLIF(v.plot, '') IS NOT NULL""")
 
-# Titre par langue : le titre de la plus ancienne parution dans cette langue.
+# Titre par langue : celui sous lequel l'histoire a le plus souvent paru, donc celui qu'on
+# connaît (« Le Fils du soleil », pas « Trésor de Témèmpacap »). Majuscules et ponctuation ne
+# font pas deux titres ; à égalité, le plus récent. Duckdle suit la même règle (build_data.py).
+# Un recueil de vieux numéros recompte leurs vieux titres : il ne vaut presque rien (n = 1/1000).
+step("_title", """
+    CREATE TABLE _title (sid INTEGER, lang TEXT, key TEXT, title TEXT, date TEXT, n REAL)""", """
+    INSERT INTO _title
+    SELECT st.sid, e.lang, namekey(e.title), e.title, CASE WHEN e.date GLOB '[0-9]*' THEN e.date ELSE '' END,
+           CASE WHEN e.date GLOB '[0-9]*' AND c.a IS NULL THEN 1 ELSE 0.001 END
+    FROM _entry e JOIN story st ON st.storycode = e.storycode
+    LEFT JOIN (SELECT DISTINCT collectingissuecode AS a FROM s.inducks_issuecollecting) c ON c.a = e.issuecode
+    WHERE namekey(e.title) <> '' AND e.title IS NOT NULL AND e.lang IS NOT NULL AND e.reallytitle IS NOT 'N'""",
+    "CREATE INDEX _title_key ON _title(sid, lang, key, title, date, n)")
+
 step("story_title", """
     CREATE TABLE story_title (
-        sid INTEGER, lang TEXT, title TEXT, PRIMARY KEY (sid, lang)
+        sid INTEGER, lang TEXT, title TEXT,
+        img TEXT,  -- première page parue dans cette langue, si ce n'est pas déjà celle de story
+        PRIMARY KEY (sid, lang)
     ) WITHOUT ROWID""", """
-    INSERT OR IGNORE INTO story_title
+    INSERT OR IGNORE INTO story_title (sid, lang, title)
     SELECT sid, lang, title FROM (
-        SELECT st.sid, e.lang, e.title, ROW_NUMBER() OVER (
-            PARTITION BY st.sid, e.lang ORDER BY e.date, e.entrycode) AS rn
-        FROM _entry e JOIN story st ON st.storycode = e.storycode
-        WHERE e.title IS NOT NULL AND e.lang IS NOT NULL AND e.reallytitle IS NOT 'N'
-    ) WHERE rn = 1""")
+        SELECT sid, lang, title, ROW_NUMBER() OVER (
+            PARTITION BY sid, lang ORDER BY alike DESC, latest DESC, n DESC, last DESC, title) AS rn
+        FROM (SELECT sid, lang, title, n, last,
+                     SUM(n) OVER (PARTITION BY sid, lang, key) AS alike,
+                     MAX(last) OVER (PARTITION BY sid, lang, key) AS latest
+              FROM (SELECT sid, lang, key, title, SUM(n) AS n, MAX(date) AS last
+                    FROM _title GROUP BY sid, lang, key, title))
+    ) WHERE rn = 1""",
+    # La planche la plus récente : mieux scannée, et c'est l'édition qu'on trouve encore.
+    """UPDATE story_title SET img = (
+         SELECT t.img FROM story st JOIN _entry e ON e.storycode = st.storycode JOIN _thumb t ON t.entrycode = e.entrycode
+         WHERE st.sid = story_title.sid AND st.kind IN ('n', 'k') AND e.lang = story_title.lang
+           AND COALESCE(e.part, '') IN ('', '1')
+         ORDER BY e.date DESC, e.entrycode LIMIT 1)""",
+    "UPDATE story_title SET img = NULL WHERE img = (SELECT s2.img FROM story s2 WHERE s2.sid = story_title.sid)")
 
 # Filtrage et tri de la recherche : une table étroite, lisible en balayage si besoin.
 step("story_search", """
@@ -421,20 +469,6 @@ step("story_code", """
        JOIN story st ON st.storycode = c.storycode
        WHERE c.alternativecode IS NOT NULL""")
 
-# Versions d'une histoire.
-step("story_version", """
-    CREATE TABLE story_version (
-        sid INTEGER, svc TEXT, kind TEXT, pages INTEGER, num INTEGER, den INTEGER,
-        rows INTEGER, cols INTEGER, what TEXT, plot TEXT, creators TEXT,
-        PRIMARY KEY (sid, svc)
-    ) WITHOUT ROWID""", """
-    INSERT OR IGNORE INTO story_version
-    SELECT st.sid, v.svc, v.kind, v.entirepages, v.num, v.den, v.rows, v.cols,
-           NULLIF(v.what, ''), NULLIF(v.plot, ''), c.creators
-    FROM _ver v JOIN story st ON st.storycode = v.storycode
-    LEFT JOIN _cred c ON c.svc = v.svc""")
-
-# Parutions d'une histoire, groupées par histoire puis par date.
 step("story_pub", """
     CREATE TABLE story_pub (
         sid INTEGER, date TEXT, issuecode TEXT, pos TEXT, pub TEXT, title TEXT, lang TEXT,
@@ -568,10 +602,33 @@ step("storyheader", """
     SELECT storyheadercode, title, countrycode, NULLIF(storyheadercomment, '')
     FROM s.inducks_storyheader WHERE storyheadercode IS NOT NULL""")
 
+# « Histoires », partout sur le site : histoires et strips de journaux. Une couverture, un jeu ou
+# un article n'en est pas une ; `entries` les compte tous, pour savoir qu'une fiche n'est pas vide.
+REAL = "x.kind IN ('n', 'k')"
+DATED = "x.date GLOB '[0-9][0-9][0-9][0-9]*'"
+
+
+def counts_sql(table: str, rel: str, extra: str = "") -> str:
+    """Nombre d'histoires, d'entrées, et première et dernière année d'une fiche."""
+    of = f"FROM {rel} x WHERE x.code = {table}.code {extra}"
+    return f"""UPDATE {table} SET
+        stories = (SELECT COUNT(*) {of} AND {REAL}),
+        entries = (SELECT COUNT(*) {of}),
+        first = COALESCE((SELECT MIN(x.date) {of} AND {REAL} AND {DATED}), (SELECT MIN(x.date) {of} AND {DATED})),
+        last = COALESCE((SELECT MAX(x.date) {of} AND {REAL} AND {DATED}), (SELECT MAX(x.date) {of} AND {DATED}))"""
+
+
+YEARS_SQL = """UPDATE {table} SET years = (
+    SELECT GROUP_CONCAT(y || ':' || n, ',') FROM (
+        SELECT substr(x.date, 1, 4) AS y, COUNT(*) AS n FROM {rel} x
+        WHERE x.code = {table}.code AND x.kind IN ('n', 'k') AND x.date GLOB '[0-9][0-9][0-9][0-9]*' {extra}
+        GROUP BY y ORDER BY y))"""
+
+
 step("subseries", """
     CREATE TABLE subseries (
         code TEXT PRIMARY KEY, name TEXT, official INTEGER, comment TEXT, category TEXT,
-        stories INTEGER, first TEXT, last TEXT, img TEXT
+        stories INTEGER, entries INTEGER, first TEXT, last TEXT, img TEXT
     ) WITHOUT ROWID""", """
     INSERT OR IGNORE INTO subseries (code, name, official, comment, category)
     SELECT subseriescode, subseriesname, official = 'Y', NULLIF(subseriescomment, ''),
@@ -596,10 +653,8 @@ step("subseries_story", """
     FROM s.inducks_storysubseries ss JOIN story st ON st.storycode = ss.storycode
     WHERE ss.subseriescode IS NOT NULL""",
     "CREATE INDEX subseries_story_sid ON subseries_story(sid)",
+    counts_sql("subseries", "subseries_story"),
     """UPDATE subseries SET
-         stories = (SELECT COUNT(*) FROM subseries_story x WHERE x.code = subseries.code),
-         first = (SELECT MIN(CASE WHEN date GLOB '[0-9][0-9][0-9][0-9]*' THEN date END) FROM subseries_story x WHERE x.code = subseries.code),
-         last = (SELECT MAX(CASE WHEN date GLOB '[0-9][0-9][0-9][0-9]*' THEN date END) FROM subseries_story x WHERE x.code = subseries.code),
          img = (SELECT st.img FROM subseries_story x JOIN story st ON st.sid = x.sid
                 WHERE x.code = subseries.code AND st.img IS NOT NULL
                 ORDER BY st.pubs DESC LIMIT 1)""")
@@ -616,9 +671,8 @@ step("story_doc", """
     INSERT INTO story_doc
     SELECT s.storycode, s.sid, json_patch('{}', json_object(
       'sid', s.sid, 'code', s.storycode, 'title', s.title, 'date', s.date, 'kind', s.kind,
-      'pages', s.pages, 'num', s.num, 'den', s.den, 'rows', s.rows, 'hero', s.hero,
+      'pages', s.pages, 'num', s.num, 'den', s.den, 'hero', s.hero,
       'creators', s.creators, 'img', s.img, 'pubs', s.pubs, 'countries', s.countries,
-      'header', (SELECT json_array(h.code, h.title) FROM storyheader h WHERE h.code = s.header),
       -- Numéro de première parution (le plus petit code parmi ceux de la même date).
       'first', json((SELECT json_array(e.issuecode, e.publicationcode) FROM _entry e
                      WHERE e.storycode = s.storycode AND e.date = s.date
@@ -630,8 +684,6 @@ step("story_doc", """
                     WHERE x.sid = s.sid)),
       'chars', json((SELECT json_group_array(json_array(charactercode, n, comment)) FROM (
                        SELECT * FROM story_char x WHERE x.sid = s.sid ORDER BY n, charactercode))),
-      'versions', json((SELECT json_group_array(json_array(svc, kind, pages, num, den, rows, what))
-                        FROM story_version x WHERE x.sid = s.sid)),
       'parts', json((SELECT json_group_array(json_array(st.storycode, p.part,
                                                           COALESCE(p.title, st.title), p.date))
                      FROM (SELECT * FROM story_part p WHERE p.super = s.sid
@@ -641,27 +693,19 @@ step("story_doc", """
                       JOIN story st ON st.sid = p.super WHERE p.sid = s.sid LIMIT 1)),
       'series', json((SELECT json_group_array(code) FROM subseries_story x WHERE x.sid = s.sid)),
       'refs', json((SELECT json_group_array(json_array(st.storycode, st.title, st.kind, r.dir, r.reason))
-                    FROM (SELECT * FROM story_ref r WHERE r.sid = s.sid LIMIT 80) r
+                    FROM (SELECT * FROM story_ref r WHERE r.sid = s.sid) r
                     JOIN story st ON st.sid = r.other)),
-      'refCount', (SELECT COUNT(*) FROM story_ref r WHERE r.sid = s.sid),
       'links', json((SELECT json_group_array(json_array(u.site, si.name, u.url)) FROM story_url u
                      LEFT JOIN site si ON si.sitecode = u.site WHERE u.sid = s.sid))
     ))
     FROM story s LEFT JOIN story_text t ON t.sid = s.sid""")
-
-#: Nombre d'histoires par année de première parution, en texte « 1947:3,1948:12 ».
-YEARS_SQL = """UPDATE {table} SET years = (
-    SELECT GROUP_CONCAT(y || ':' || n, ',') FROM (
-        SELECT substr(x.date, 1, 4) AS y, COUNT(*) AS n FROM {rel} x
-        WHERE x.code = {table}.code AND x.date GLOB '[0-9][0-9][0-9][0-9]*' {extra}
-        GROUP BY y ORDER BY y))"""
 
 # --- Personnages et univers -----------------------------------------------------------
 
 step("character", """
     CREATE TABLE character (
         code TEXT PRIMARY KEY, name TEXT, official INTEGER, onetime INTEGER,
-        heroonly INTEGER, comment TEXT, stories INTEGER, first TEXT, last TEXT,
+        heroonly INTEGER, comment TEXT, stories INTEGER, entries INTEGER, first TEXT, last TEXT,
         first_sid INTEGER, img TEXT, years TEXT
     ) WITHOUT ROWID""", """
     INSERT OR IGNORE INTO character (code, name, official, onetime, heroonly, comment)
@@ -671,24 +715,22 @@ step("character", """
 
 step("character_story", """
     CREATE TABLE character_story (
-        code TEXT, date TEXT, sid INTEGER, kind TEXT, PRIMARY KEY (code, date, sid)
+        code TEXT, date TEXT, sid INTEGER, kind TEXT, pubs INTEGER, PRIMARY KEY (code, date, sid)
     ) WITHOUT ROWID""", """
     INSERT OR IGNORE INTO character_story
-    SELECT sc.charactercode, COALESCE(st.date, ''), st.sid, st.kind
+    SELECT sc.charactercode, COALESCE(st.date, ''), st.sid, st.kind, st.pubs
     FROM story_char sc JOIN story st ON st.sid = sc.sid""",
-    """UPDATE character SET
-         stories = (SELECT COUNT(*) FROM character_story x WHERE x.code = character.code),
-         first = (SELECT MIN(CASE WHEN date GLOB '[0-9][0-9][0-9][0-9]*' THEN date END) FROM character_story x WHERE x.code = character.code),
-         last = (SELECT MAX(CASE WHEN date GLOB '[0-9][0-9][0-9][0-9]*' THEN date END) FROM character_story x WHERE x.code = character.code)""",
+    counts_sql("character", "character_story"),
     YEARS_SQL.format(table="character", rel="character_story", extra=""),
-    # Première apparition : la plus ancienne vraie histoire, pas une couverture ou une
-    # illustration datée d'avant (sinon, la plus ancienne entrée tout court).
-    """UPDATE character SET first_sid = COALESCE(
-         (SELECT x.sid FROM character_story x JOIN story s ON s.sid = x.sid
-          WHERE x.code = character.code AND x.date GLOB '[0-9][0-9][0-9][0-9]*' AND s.kind = 'n'
-          ORDER BY x.date LIMIT 1),
-         (SELECT x.sid FROM character_story x
-          WHERE x.code = character.code AND x.date = character.first LIMIT 1))""")
+    # Première apparition : la plus ancienne histoire ou le plus ancien strip (Donald, Dingo et
+    # les neveux sont nés dans les journaux), datée au mois près et publiée au moins deux fois :
+    # « Musse Pigg fyller 100 », datée « 1930 », n'est pas la naissance de Mickey.
+    f"""UPDATE character SET first_sid = COALESCE(
+         (SELECT x.sid FROM character_story x WHERE x.code = character.code AND {REAL}
+            AND x.date GLOB '[0-9][0-9][0-9][0-9]-*' AND x.pubs >= 2
+          ORDER BY substr(x.date || '-99', 1, 10) LIMIT 1),
+         (SELECT x.sid FROM character_story x WHERE x.code = character.code AND {REAL} AND {DATED}
+          ORDER BY x.date LIMIT 1))""")
 
 step("character_name", """
     CREATE TABLE character_name (
@@ -730,38 +772,14 @@ step("universe_character", """
     """UPDATE universe SET characters = (SELECT COUNT(*) FROM universe_character u
        WHERE u.universe = universe.code)""")
 
-# Classements précalculés : 12 premiers co-personnages et auteurs de chaque personnage.
-step("character_top", """
-    CREATE TABLE character_top (
-        code TEXT, kind TEXT, rank INTEGER, other TEXT, total INTEGER,
-        PRIMARY KEY (code, kind, rank)
-    ) WITHOUT ROWID""", """
-    INSERT OR IGNORE INTO character_top
-    SELECT code, 'co', rn, other, total FROM (
-        SELECT charactercode AS code, cocharactercode AS other, CAST(total AS INTEGER) AS total,
-               ROW_NUMBER() OVER (PARTITION BY charactercode
-                                  ORDER BY CAST(total AS INTEGER) DESC) AS rn
-        FROM s.inducks_statcharactercharacter
-        WHERE charactercode IS NOT NULL AND cocharactercode IS NOT NULL
-          AND charactercode <> cocharactercode
-    ) WHERE rn <= 12""", """
-    INSERT OR IGNORE INTO character_top
-    SELECT code, 'creator', rn, other, total FROM (
-        SELECT charactercode AS code, personcode AS other, CAST(total AS INTEGER) AS total,
-               ROW_NUMBER() OVER (PARTITION BY charactercode
-                                  ORDER BY CAST(total AS INTEGER) DESC) AS rn
-        FROM s.inducks_statpersoncharacter
-        WHERE charactercode IS NOT NULL AND personcode IS NOT NULL
-    ) WHERE rn <= 12""")
-
 # --- Auteurs ------------------------------------------------------------------------------
 
 step("person", """
     CREATE TABLE person (
         code TEXT PRIMARY KEY, name TEXT, nationality TEXT, official INTEGER,
         birthname TEXT, born TEXT, bornplace TEXT, died TEXT, diedplace TEXT,
-        comment TEXT, fake INTEGER, stories INTEGER, first TEXT, last TEXT,
-        roles TEXT, indexed INTEGER, img TEXT, years TEXT
+        comment TEXT, fake INTEGER, stories INTEGER, entries INTEGER, prints INTEGER, first TEXT,
+        last TEXT, roles TEXT, img TEXT, years TEXT
     ) WITHOUT ROWID""", """
     INSERT OR IGNORE INTO person (code, name, nationality, official, birthname, born,
         bornplace, died, diedplace, comment, fake)
@@ -770,14 +788,15 @@ step("person", """
            NULLIF(deceaseddate, ''), NULLIF(deceasedplace, ''), NULLIF(personcomment, ''),
            isfake = 'Y'
     FROM s.inducks_person WHERE personcode IS NOT NULL""",
-    "CREATE INDEX person_nationality ON person(nationality, stories)")
+    "CREATE INDEX person_nationality ON person(nationality, prints)")
 
 step("person_story", """
     CREATE TABLE person_story (
-        code TEXT, date TEXT, sid INTEGER, roles TEXT, kind TEXT, PRIMARY KEY (code, date, sid)
+        code TEXT, date TEXT, sid INTEGER, roles TEXT, kind TEXT, pubs INTEGER,
+        PRIMARY KEY (code, date, sid)
     ) WITHOUT ROWID""", """
     INSERT OR IGNORE INTO person_story
-    SELECT j.personcode, COALESCE(st.date, ''), j.sid, GROUP_CONCAT(j.role, ''), st.kind
+    SELECT j.personcode, COALESCE(st.date, ''), j.sid, GROUP_CONCAT(j.role, ''), st.kind, st.pubs
     FROM (SELECT sid, personcode, role FROM story_job
           ORDER BY sid, personcode, CASE role WHEN 'p' THEN 0 WHEN 'w' THEN 1 WHEN 'a' THEN 2
                                      WHEN 'i' THEN 3 ELSE 4 END) j
@@ -785,13 +804,12 @@ step("person_story", """
     GROUP BY j.personcode, j.sid""",
     # Le rôle « r » signale une histoire qui cite l'auteur sans qu'il y ait travaillé : il
     # ne compte ni dans le nombre d'histoires, ni dans les années d'activité.
-    """UPDATE person SET
-         stories = (SELECT COUNT(*) FROM person_story x WHERE x.code = person.code
-                    AND x.roles GLOB '*[pwai]*'),
-         first = (SELECT MIN(CASE WHEN date GLOB '[0-9][0-9][0-9][0-9]*' THEN date END)
-                  FROM person_story x WHERE x.code = person.code AND x.roles GLOB '*[pwai]*'),
-         last = (SELECT MAX(CASE WHEN date GLOB '[0-9][0-9][0-9][0-9]*' THEN date END)
-                 FROM person_story x WHERE x.code = person.code AND x.roles GLOB '*[pwai]*')""",
+    counts_sql("person", "person_story", "AND x.roles GLOB '*[pwai]*'"),
+    # Parutions dans le monde de ses histoires d'au moins trois pages : l'ordre de la liste des
+    # auteurs. Compter les histoires y mettait en tête ceux des strips quotidiens, loin devant Barks.
+    f"""UPDATE person SET prints = (SELECT COALESCE(SUM(x.pubs), 0)
+          FROM person_story x JOIN story_search st ON st.sid = x.sid
+          WHERE x.code = person.code AND x.roles GLOB '*[pwai]*' AND {REAL} AND st.pages >= 3)""",
     # Histogramme compact « année:nombre,… » pour le graphique de la fiche auteur.
     YEARS_SQL.format(table="person", rel="person_story", extra="AND x.roles GLOB '*[pwai]*'"))
 
@@ -821,31 +839,6 @@ step("person_url", """
     FROM s.inducks_personurl u LEFT JOIN s.inducks_site si ON si.sitecode = u.sitecode
     WHERE u.personcode IS NOT NULL AND u.url IS NOT NULL""")
 
-step("person_top", """
-    CREATE TABLE person_top (
-        code TEXT, kind TEXT, rank INTEGER, other TEXT, total INTEGER,
-        PRIMARY KEY (code, kind, rank)
-    ) WITHOUT ROWID""", """
-    INSERT OR IGNORE INTO person_top
-    SELECT code, 'character', rn, other, total FROM (
-        SELECT personcode AS code, charactercode AS other, CAST(total AS INTEGER) AS total,
-               ROW_NUMBER() OVER (PARTITION BY personcode
-                                  ORDER BY CAST(total AS INTEGER) DESC) AS rn
-        FROM s.inducks_statpersoncharacter
-        WHERE charactercode IS NOT NULL AND personcode IS NOT NULL
-    ) WHERE rn <= 12""", """
-    INSERT OR IGNORE INTO person_top
-    SELECT code, 'co', rn, other, total FROM (
-        SELECT personcode AS code, copersoncode AS other, CAST(total AS INTEGER) AS total,
-               ROW_NUMBER() OVER (PARTITION BY personcode
-                                  ORDER BY CAST(total AS INTEGER) DESC) AS rn
-        FROM s.inducks_statpersonperson
-        WHERE personcode IS NOT NULL AND copersoncode IS NOT NULL
-          AND personcode <> copersoncode
-    ) WHERE rn <= 12""")
-
-# --- Pays, éditeurs, publications, numéros ------------------------------------------------
-
 step("country", """
     CREATE TABLE country (
         code TEXT PRIMARY KEY, name TEXT, lang TEXT, publications INTEGER, issues INTEGER,
@@ -870,8 +863,9 @@ step("_issuepub", """
 step("_toccount", """
     CREATE TABLE _toccount (issuecode TEXT PRIMARY KEY, entries INTEGER, stories INTEGER)
     WITHOUT ROWID""", """
-    INSERT INTO _toccount SELECT issuecode, COUNT(*), COUNT(DISTINCT storycode) FROM _entry
-    GROUP BY issuecode""")
+    INSERT INTO _toccount
+    SELECT e.issuecode, COUNT(*), COUNT(DISTINCT CASE WHEN v.kind IN ('n', 'k') THEN e.storycode END)
+    FROM _entry e LEFT JOIN _ver v ON v.svc = e.svc GROUP BY e.issuecode""")
 
 step("_cover", """
     CREATE TABLE _cover (issuecode TEXT PRIMARY KEY, img TEXT) WITHOUT ROWID""", """
@@ -928,7 +922,8 @@ step("publication", """
     """UPDATE country SET
          publications = (SELECT COUNT(*) FROM publication p WHERE p.countrycode = country.code),
          issues = (SELECT COUNT(*) FROM issue i WHERE i.countrycode = country.code),
-         stories = (SELECT COUNT(*) FROM story_country s WHERE s.countrycode = country.code)""")
+         stories = (SELECT COUNT(*) FROM story_country s JOIN story_search x ON x.sid = s.sid
+                    WHERE s.countrycode = country.code AND x.kind IN ('n', 'k'))""")
 
 step("publication_name", """
     CREATE TABLE publication_name (code TEXT, name TEXT, PRIMARY KEY (code, name)) WITHOUT ROWID""",
@@ -979,8 +974,11 @@ step("toc", """
                'uncertain', CASE WHEN e.uncertain = 'Y' THEN 1 END,
                'printedcode', e.printedcode, 'comment', e.comment,
                'hero', e.printedhero, 'in', e.includedin)), '{}'),
-           -- Première parution : le numéro a la date de première publication de l'histoire.
-           CASE WHEN st.date GLOB '[0-9][0-9][0-9][0-9]*' AND st.date = e.date THEN 1 END
+           -- 1 : première mondiale ; 2 : inédite dans ce pays jusque-là. Les histoires seulement.
+           CASE WHEN v.kind IN ('n', 'k') AND e.date GLOB '[0-9][0-9][0-9][0-9]*' THEN
+                CASE WHEN e.date = st.date THEN 1
+                     WHEN e.date = (SELECT c.first FROM story_country c
+                                    WHERE c.countrycode = e.countrycode AND c.sid = st.sid) THEN 2 END END
     FROM _entry e
     LEFT JOIN story st ON st.storycode = e.storycode
     LEFT JOIN _ver v ON v.svc = e.svc
@@ -995,16 +993,6 @@ step("issue_job", """
     INSERT OR IGNORE INTO issue_job SELECT issuecode, personcode, inxtransletcol
     FROM s.inducks_issuejob
     WHERE issuecode IS NOT NULL AND personcode IS NOT NULL AND inxtransletcol IS NOT NULL""")
-
-step("person_issue", """
-    CREATE TABLE person_issue (
-        code TEXT, job TEXT, date TEXT, issuecode TEXT, PRIMARY KEY (code, job, date, issuecode)
-    ) WITHOUT ROWID""", """
-    INSERT OR IGNORE INTO person_issue
-    SELECT j.personcode, j.job, COALESCE(i.date, ''), j.issuecode
-    FROM issue_job j JOIN issue i ON i.issuecode = j.issuecode""",
-    """UPDATE person SET indexed = (SELECT COUNT(*) FROM person_issue x
-       WHERE x.code = person.code AND x.job = 'i')""")
 
 step("issue_collecting", """
     CREATE TABLE issue_collecting (a TEXT, b TEXT, dir TEXT, PRIMARY KEY (a, dir, b)) WITHOUT ROWID""",
@@ -1021,13 +1009,74 @@ step("issue_collecting", """
 # cache par le navigateur. Chaque page qui affiche des auteurs, des personnages ou des
 # publications y résout ses noms au lieu de descendre dans les grosses tables.
 
-# Histoire du jour : les 3 000 vraies histoires illustrées les plus publiées, numérotées.
+# L'histoire du jour, et « une autre au hasard » : une vraie BD, parue dans le pays de la langue du
+# visiteur et résumée dans sa langue. Une langue trop peu résumée prend les plus publiées du monde.
+#: Langue du site → langue et pays des données.
+SITE_LANGS = [("fr", "fr"), ("en", "us"), ("de", "de"), ("it", "it"), ("es", "es"), ("pt-br", "br"), ("nl", "nl")]
+_langs = ", ".join(f"('{lang}', '{country}')" for lang, country in SITE_LANGS)
+
+step("_pick", """
+    CREATE TABLE _pick (lang TEXT, sid INTEGER, storycode TEXT, pubs INTEGER)""", f"""
+    INSERT INTO _pick
+    SELECT l.column1, st.sid, st.storycode, st.pubs FROM (VALUES {_langs}) l
+    JOIN story_country c ON c.countrycode = l.column2
+    JOIN story st ON st.sid = c.sid JOIN story_desc d ON d.sid = st.sid AND d.lang = l.column1
+    WHERE st.kind = 'n' AND st.img IS NOT NULL AND st.pages >= 4 AND st.pubs >= 8""", f"""
+    INSERT INTO _pick
+    SELECT l.column1, st.sid, st.storycode, st.pubs FROM (VALUES {_langs}) l
+    JOIN (SELECT * FROM story WHERE kind = 'n' AND img IS NOT NULL AND pages >= 4 ORDER BY pubs DESC LIMIT 1000) st
+    WHERE (SELECT COUNT(*) FROM _pick p WHERE p.lang = l.column1) < 365
+      AND st.sid NOT IN (SELECT sid FROM _pick p WHERE p.lang = l.column1)""")
+
 step("story_pick", """
-    CREATE TABLE story_pick (n INTEGER PRIMARY KEY, storycode TEXT)""", """
-    INSERT INTO story_pick (n, storycode)
-    SELECT ROW_NUMBER() OVER (ORDER BY pubs DESC, sid), storycode FROM story
-    WHERE kind = 'n' AND img IS NOT NULL AND pages >= 4
-    ORDER BY pubs DESC, sid LIMIT 3000""")
+    CREATE TABLE story_pick (lang TEXT, n INTEGER, storycode TEXT, PRIMARY KEY (lang, n)) WITHOUT ROWID""", """
+    INSERT INTO story_pick
+    SELECT lang, ROW_NUMBER() OVER (PARTITION BY lang ORDER BY pubs DESC, sid), storycode FROM _pick""")
+
+# Les sagas qu'un lecteur peut suivre : nommées dans sa langue, et parues chez lui. Les autres
+# « sous-séries » d'Inducks sont des rubriques de jeux ou des étiquettes de classement.
+step("saga", """
+    CREATE TABLE saga (lang TEXT, code TEXT, name TEXT, total INTEGER, img TEXT, PRIMARY KEY (lang, code))
+    WITHOUT ROWID""", f"""
+    INSERT INTO saga
+    SELECT lang, code, name, stories, (
+        SELECT COALESCE(t.img, st.img) FROM subseries_story x JOIN story st ON st.sid = x.sid
+        LEFT JOIN story_title t ON t.sid = st.sid AND t.lang = g.lang
+        WHERE x.code = g.code AND x.kind = 'n' AND COALESCE(t.img, st.img) IS NOT NULL
+        ORDER BY t.sid IS NULL, st.pubs DESC LIMIT 1)
+    FROM (
+        SELECT l.column1 AS lang, s.code, s.stories,
+               COALESCE((SELECT n.name FROM subseries_name n WHERE n.code = s.code AND n.lang = l.column1
+                         ORDER BY n.preferred DESC, n.name LIMIT 1), CASE WHEN l.column1 = 'en' THEN s.name END) AS name,
+               COUNT(DISTINCT x.sid) AS printed
+        FROM (VALUES {_langs}) l JOIN subseries s JOIN subseries_story x ON x.code = s.code AND x.kind = 'n'
+        JOIN story_country c ON c.countrycode = l.column2 AND c.sid = x.sid
+        WHERE COALESCE(s.category, '') <> 'Games' AND s.name NOT LIKE '%Riddle%'
+        GROUP BY l.column1, s.code
+    ) g WHERE name IS NOT NULL AND printed >= 3""")
+
+# « En kiosque ce mois-ci, il y a vingt, trente, quarante, cinquante ans » : deux couvertures de
+# deux grands titres du pays. Refaite chaque nuit, pour le mois en cours et le suivant.
+step("newsstand", """
+    CREATE TABLE newsstand (
+        countrycode TEXT, month TEXT, age INTEGER, n INTEGER, issuecode TEXT, publicationcode TEXT,
+        number TEXT, title TEXT, date TEXT, img TEXT, ptitle TEXT, PRIMARY KEY (countrycode, month, age, n)
+    ) WITHOUT ROWID""", """
+    INSERT INTO newsstand
+    SELECT countrycode, month, age, n, issuecode, publicationcode, number, title, date, img, ptitle FROM (
+        SELECT *, ROW_NUMBER() OVER (PARTITION BY countrycode, month, age ORDER BY size DESC, issuecode) AS n FROM (
+            SELECT i.countrycode, m.month, a.column1 AS age, i.issuecode, i.publicationcode, i.number, i.title,
+                   i.date, i.img, p.title AS ptitle, p.issues AS size,
+                   ROW_NUMBER() OVER (PARTITION BY i.publicationcode, m.month, a.column1 ORDER BY i.date, i.issuecode) AS rn
+            FROM (SELECT strftime('%Y-%m', 'now') AS month UNION
+                  SELECT strftime('%Y-%m', 'now', 'start of month', '+1 month')) m
+            JOIN (VALUES (20), (30), (40), (50)) a
+            JOIN issue i ON i.date >= (CAST(substr(m.month, 1, 4) AS INTEGER) - a.column1) || substr(m.month, 5)
+                        AND i.date < (CAST(substr(m.month, 1, 4) AS INTEGER) - a.column1) || substr(m.month, 5) || '~'
+            JOIN publication p ON p.code = i.publicationcode
+            WHERE i.img IS NOT NULL AND i.stories > 0
+        ) WHERE rn = 1
+    ) WHERE n <= 2""")
 
 # Derniers numéros parus de chaque pays (accueil, page pays) : 80 par pays, prêts à
 # afficher, au lieu de piocher dans la grande table des numéros.
@@ -1047,7 +1096,7 @@ step("issue_latest", """
           AND i.date <= date('now'))
     WHERE rn <= 80""")
 
-UI_LANGS = "('fr', 'en', 'de', 'it', 'es', 'pt', 'nl')"
+UI_LANGS = "('fr', 'en', 'de', 'it', 'es', 'pt-br', 'nl')"
 
 step("person_label", """
     CREATE TABLE person_label (code TEXT PRIMARY KEY, name TEXT) WITHOUT ROWID""",
@@ -1098,17 +1147,17 @@ step("story_memory", """
 FTS = [
     # Tous les titres connus d'une histoire, toutes langues, plus le code et l'en-tête.
     ("fts_story", "unicode61 remove_diacritics 2", """
-        SELECT rk.rank, st.storycode || ' ' || COALESCE(st.title, '') || ' ' ||
+        SELECT rk.rank, spell(st.storycode || ' ' || COALESCE(st.title, '') || ' ' ||
                COALESCE((SELECT GROUP_CONCAT(t, ' ') FROM (
                    SELECT DISTINCT title AS t FROM story_title x WHERE x.sid = st.sid)), '') ||
                ' ' || COALESCE((SELECT GROUP_CONCAT(t, ' ') FROM (
                    SELECT DISTINCT p.title AS t FROM story_pub p
                    WHERE p.sid = st.sid AND p.title IS NOT NULL)), '') || ' ' ||
-               COALESCE((SELECT title FROM storyheader h WHERE h.code = st.header), '')
+               COALESCE((SELECT title FROM storyheader h WHERE h.code = st.header), ''))
         FROM story_rank rk JOIN story st ON st.sid = rk.sid"""),
     # Descriptions et résumés.
     ("fts_desc", "unicode61 remove_diacritics 2", """
-        SELECT rk.rank, (SELECT GROUP_CONCAT(text, ' ') FROM story_desc d WHERE d.sid = rk.sid)
+        SELECT rk.rank, spell((SELECT GROUP_CONCAT(text, ' ') FROM story_desc d WHERE d.sid = rk.sid))
         FROM story_rank rk
         WHERE EXISTS (SELECT 1 FROM story_desc d WHERE d.sid = rk.sid)"""),
 ]
@@ -1131,21 +1180,16 @@ NAME_FTS = [
                COALESCE((SELECT GROUP_CONCAT(name, ' ') FROM publication_name n
                          WHERE n.code = p.code), ''))
         FROM publication p"""),
-    ("fts_publisher", "SELECT id, norm(COALESCE(name, '') || ' ' || id) FROM publisher"),
     ("fts_subseries", """
         SELECT code, norm(code || ' ' || COALESCE(name, '') || ' ' ||
                COALESCE((SELECT GROUP_CONCAT(name, ' ') FROM subseries_name n
                          WHERE n.code = s.code), ''))
         FROM subseries s"""),
-    ("fts_universe", """
-        SELECT code, norm(code || ' ' || COALESCE((SELECT GROUP_CONCAT(name, ' ')
-               FROM universe_name n WHERE n.code = u.code), ''))
-        FROM universe u"""),
 ]
 
 
 #: Supprimées une fois story_doc et les index plein texte construits.
-DROP_AFTER_FTS = ["story_text", "story_version", "story_ref", "story_url", "story_part"]
+DROP_AFTER_FTS = ["story_text", "story_ref", "story_url", "story_part", "story_desc", "storyheader"]
 
 
 # --- Tables dérivées ---------------------------------------------------------------------
@@ -1182,10 +1226,11 @@ AND = {"and", "et", "und", "e", "y", "en", "og", "och", "ja"}
 
 def fill_name_index(db: sqlite3.Connection) -> None:
     """Un nom, dans n'importe quelle langue, en une lecture (« Géo Trouvetou », « Barks »).
-    kind : c personnage, p auteur (nom entier, autres noms, et nom de famille seul)."""
+    kind : c personnage, p auteur (nom entier, autres noms, et nom de famille seul). weight :
+    toutes ses entrées, pour départager deux homonymes ; stories : ce qui s'affiche."""
     db.execute("DROP TABLE IF EXISTS name_index")
     db.execute("""CREATE TABLE name_index (
-        norm TEXT, kind TEXT, code TEXT, name TEXT, stories INTEGER,
+        norm TEXT, kind TEXT, code TEXT, name TEXT, stories INTEGER, weight INTEGER,
         PRIMARY KEY (norm, kind, code)) WITHOUT ROWID""")
     for kind, table, names in (
         ("c", "character", "SELECT code, name FROM character UNION SELECT code, name FROM character_name "
@@ -1194,21 +1239,26 @@ def fill_name_index(db: sqlite3.Connection) -> None:
                         "UNION SELECT code, birthname FROM person"),
     ):
         db.execute(f"""INSERT OR IGNORE INTO name_index
-            SELECT namekey(n.name), '{kind}', t.code, t.name, t.stories FROM {table} t JOIN ({names}) n ON n.code = t.code
-            WHERE t.stories > 0 AND namekey(n.name) <> ''""")
+            SELECT namekey(n.name), '{kind}', t.code, t.name, t.stories, t.entries FROM {table} t JOIN ({names}) n ON n.code = t.code
+            WHERE t.entries > 0 AND namekey(n.name) <> ''""")
     db.execute("""INSERT OR IGNORE INTO name_index
-        SELECT namekey(lastword(norm(name))), 'p', code, name, stories FROM person
-        WHERE stories >= 20 AND length(lastword(norm(name))) >= 4""")
+        SELECT namekey(lastword(norm(name))), 'p', code, name, stories, entries FROM person
+        WHERE entries >= 20 AND length(lastword(norm(name))) >= 4""")
+
+    # « Van Horn », « De Vita » : un nom de famille à particule se tape en entier.
+    db.execute("""INSERT OR IGNORE INTO name_index
+        SELECT namekey(longname(norm(name))), 'p', code, name, stories, entries FROM person
+        WHERE entries >= 20 AND longname(norm(name)) IS NOT NULL""")
 
     # La fiche du duo Tic et Tac compte 0 histoire : elles sont rangées sous Chip et sous Dale.
-    count = {code: n for code, n in db.execute("SELECT code, stories FROM character")}
-    count["CD"] = min(count.get("Chip", 0), count.get("Dale", 0))
+    count = {code: (n, w) for code, n, w in db.execute("SELECT code, stories, entries FROM character")}
+    count["CD"] = min(count.get("Chip", (0, 0)), count.get("Dale", (0, 0)))
     label = {code: name for code, name in db.execute("SELECT code, name FROM character")}
 
     def add(code: str, text: str) -> None:
         key = namekey(text)
-        if key and count.get(code):
-            db.execute("INSERT OR REPLACE INTO name_index VALUES (?, 'c', ?, ?, ?)", (key, code, label[code], count[code]))
+        if key and count.get(code, (0, 0))[1]:
+            db.execute("INSERT OR REPLACE INTO name_index VALUES (?, 'c', ?, ?, ?, ?)", (key, code, label[code], *count[code]))
 
     for code, names in USUAL_NAMES.items():
         for name in names:
@@ -1225,26 +1275,71 @@ def fill_name_index(db: sqlite3.Connection) -> None:
                         add(code, word)
 
 
-def fill_role_tops(db: sqlite3.Connection) -> None:
-    """Qui a le plus dessiné, ou écrit, chaque personnage. Les totaux d'Inducks mêlent encreurs,
-    scénaristes et couvertures : « qui a le plus dessiné Géo Trouvetou » y donnerait un studio
-    d'encrage. Ici, un rôle à la fois, histoires et strips."""
-    db.execute("DELETE FROM character_top WHERE kind IN ('artist', 'writer')")
-    db.execute("""
-    INSERT INTO character_top
-    SELECT code, kind, rn, other, total FROM (
-        SELECT cs.code, CASE j.role WHEN 'a' THEN 'artist' ELSE 'writer' END AS kind,
-               j.personcode AS other, COUNT(DISTINCT cs.sid) AS total,
-               ROW_NUMBER() OVER (PARTITION BY cs.code, j.role
-                                  ORDER BY COUNT(DISTINCT cs.sid) DESC, j.personcode) AS rn
-        FROM character_story cs
-        JOIN story st ON st.sid = cs.sid AND st.kind IN ('n', 'k')
-        JOIN story_job j ON j.sid = cs.sid AND j.role IN ('a', 'w')
-        GROUP BY cs.code, j.role, j.personcode
-    ) WHERE rn <= 12""")
+def fill_rankings(db: sqlite3.Connection) -> None:
+    """Les classements que la barre de recherche sait rendre (« qui a le plus dessiné Géo
+    Trouvetou ? », « quel pays publie le plus Dingo ? »). Une ligne : pour cette entité
+    (scope, code), compter ces histoires (what) par auteur, personnage, pays ou publication (by).
+
+    Les totaux d'Inducks mêlent encreurs, scénaristes et couvertures : « qui a le plus dessiné
+    Géo Trouvetou » y donnerait un studio d'encrage. Ici un rôle à la fois, et les histoires
+    (strips compris) comptées à part des couvertures."""
+    db.executescript("""
+        DROP TABLE IF EXISTS ranking;
+        CREATE TABLE ranking (
+            scope TEXT, code TEXT, what TEXT, "by" TEXT, rank INTEGER, other TEXT, total INTEGER,
+            PRIMARY KEY (scope, code, what, "by", rank)
+        ) WITHOUT ROWID;
+        CREATE TEMP TABLE _what AS
+            SELECT sid, CASE kind WHEN 'c' THEN 'covers' ELSE 'stories' END AS what
+            FROM story WHERE kind IN ('n', 'k', 'c');
+        CREATE UNIQUE INDEX temp._what_sid ON _what(sid);
+        CREATE TEMP TABLE _pub AS
+            SELECT DISTINCT p.sid, i.publicationcode AS code FROM story_pub p JOIN issue i ON i.issuecode = p.issuecode;
+        CREATE INDEX temp._pub_sid ON _pub(sid);
+        CREATE TEMP TABLE _known AS
+            SELECT code FROM person WHERE name NOT LIKE '(%' AND name NOT LIKE 'unknown%' AND code NOT IN ('?', '-', '');
+        CREATE UNIQUE INDEX temp._known_code ON _known(code);
+    """)
+    job = "SELECT DISTINCT j.sid, j.personcode AS code FROM story_job j JOIN _known k ON k.code = j.personcode WHERE j.role IN ({})"
+    artist, writer = job.format("'a'"), job.format("'p', 'w'")
+    anyone = job.format("'p', 'w', 'a', 'i'")
+    cast = "SELECT sid, charactercode AS code FROM story_char"
+    land = "SELECT sid, countrycode AS code FROM story_country"
+    pub = "SELECT sid, code FROM _pub"
+    scopes = {
+        "all": ("SELECT sid, '' AS code FROM _what", {"artist": artist, "writer": writer, "character": cast}),
+        "character": (cast, {"artist": artist, "writer": writer, "character": cast, "country": land, "publication": pub}),
+        "person": (anyone, {"creator": anyone, "character": cast, "country": land, "publication": pub}),
+        "country": (land, {"artist": artist, "writer": writer, "character": cast}),
+    }
+    for scope, (own, others) in scopes.items():
+        for by, other in others.items():
+            same = "AND x.code <> o.code" if (scope, by) in (("character", "character"), ("person", "creator")) else ""
+            db.execute(f"""
+                INSERT INTO ranking
+                SELECT '{scope}', code, what, '{by}', rn, other, total FROM (
+                    SELECT x.code, w.what, o.code AS other, COUNT(*) AS total,
+                           ROW_NUMBER() OVER (PARTITION BY x.code, w.what ORDER BY COUNT(*) DESC, o.code) AS rn,
+                           MAX(COUNT(*)) OVER (PARTITION BY x.code, w.what) AS best
+                    FROM ({own}) x JOIN _what w ON w.sid = x.sid JOIN ({other}) o ON o.sid = x.sid {same}
+                    GROUP BY x.code, w.what, o.code
+                ) WHERE rn <= 20 AND best >= 3""")
+    # Par année : toutes les années, dans l'ordre. Dans un pays, celle où l'histoire y est arrivée.
+    for scope, own in (("all", "SELECT sid, '' AS code, date AS day FROM story"),
+                       ("country", "SELECT sid, countrycode AS code, first AS day FROM story_country")):
+        db.execute(f"""
+            INSERT INTO ranking
+            SELECT '{scope}', x.code, w.what, 'year', CAST(substr(x.day, 1, 4) AS INTEGER), substr(x.day, 1, 4), COUNT(*)
+            FROM ({own}) x JOIN _what w ON w.sid = x.sid
+            WHERE x.day GLOB '[0-9][0-9][0-9][0-9]*' GROUP BY x.code, w.what, substr(x.day, 1, 4)""")
+    db.executescript("DROP TABLE temp._what; DROP TABLE temp._pub; DROP TABLE temp._known;")
 
 
-DERIVED = [("name_index", fill_name_index), ("character_top", fill_role_tops)]
+#: À changer dès qu'une table lue par le site change de forme : une base d'un autre format ne se
+#: met pas à niveau, et l'ancien site reste en ligne tant que la nouvelle n'est pas construite.
+SCHEMA = "4"
+
+DERIVED = [("name_index", fill_name_index), ("ranking", fill_rankings)]
 
 
 def prepare(db: sqlite3.Connection) -> None:
@@ -1253,7 +1348,7 @@ def prepare(db: sqlite3.Connection) -> None:
     db.execute("PRAGMA synchronous=OFF")
     db.execute("PRAGMA cache_size=-800000")
     db.execute("PRAGMA temp_store=MEMORY")
-    for fn in (norm, pack, lastword, namekey):
+    for fn in (norm, pack, lastword, longname, namekey, spell):
         db.create_function(fn.__name__, 1, fn, deterministic=True)
 
 
@@ -1270,6 +1365,9 @@ def upgrade(path: str) -> None:
     """Refait les tables dérivées d'une base existante, sans l'export d'Inducks."""
     print(f"[upgrade] {path}")
     db = sqlite3.connect(path)
+    (schema,) = db.execute("SELECT value FROM meta WHERE key = 'schema'").fetchone() or ("inconnu",)
+    if schema != SCHEMA:
+        raise SystemExit(f"Base au format {schema}, le site attend le {SCHEMA} : il faut l'export d'Inducks.")
     prepare(db)
     derive(db)
     db.execute("ANALYZE")
@@ -1335,11 +1433,13 @@ def build_final(staging: str, out: str) -> dict:
     # Métadonnées : date du dump, comptes, utilisées par l'accueil.
     q = lambda sql: db.execute(sql).fetchone()[0]
     stats = {
-        "stories": q("SELECT COUNT(*) FROM story"),
+        "stories": q("SELECT COUNT(*) FROM story WHERE kind = 'n'"),
+        "strips": q("SELECT COUNT(*) FROM story WHERE kind = 'k'"),
+        "covers": q("SELECT COUNT(*) FROM story WHERE kind = 'c'"),
         "issues": q("SELECT COUNT(*) FROM issue"),
         "publications": q("SELECT COUNT(*) FROM publication"),
-        "creators": q("SELECT COUNT(*) FROM person WHERE stories > 0"),
-        "characters": q("SELECT COUNT(*) FROM character WHERE stories > 0"),
+        "creators": q("SELECT COUNT(*) FROM person WHERE entries > 0"),
+        "characters": q("SELECT COUNT(*) FROM character WHERE entries > 0"),
         "countries": q("SELECT COUNT(*) FROM country WHERE publications > 0"),
         "entries": q("SELECT COUNT(*) FROM toc"),
         "maxsid": q("SELECT MAX(sid) FROM story"),
@@ -1348,7 +1448,7 @@ def build_final(staging: str, out: str) -> dict:
     db.executemany("INSERT INTO meta VALUES (?, ?)", [
         ("built", dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")),
         ("stats", json.dumps(stats)),
-        ("schema", "2"),
+        ("schema", SCHEMA),
     ])
     db.commit()
 

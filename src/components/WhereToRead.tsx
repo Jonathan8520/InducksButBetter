@@ -2,28 +2,27 @@
  * « Où la lire » : la première question qu'on se pose devant une histoire. Les numéros du pays
  * du visiteur, les plus récents d'abord (les plus faciles à trouver), avec leur couverture.
  */
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { countries } from "../data/publications";
 import { issueCovers, storyPublications } from "../data/stories";
-import { ownsIssue } from "../lib/collection";
 import { formatNumber, year } from "../lib/format";
 import { useHomeCountry } from "../lib/homeCountry";
 import { countryName } from "../lib/inducks";
 import { routes } from "../lib/routes";
-import { settings } from "../lib/store";
 import { Cover } from "./ui/Media";
 import { Select } from "./ui/Controls";
 import { Skeleton } from "./ui/States";
 
-export function WhereToRead({ sid, total, compact = false }: { sid: number; total: number; compact?: boolean }) {
+export function WhereToRead({ sid, total, kind = "n", compact = false }: { sid: number; total: number; kind?: string | null; compact?: boolean }) {
   const { t } = useTranslation();
-  const home = useHomeCountry();
+  // Regarder ailleurs, sur cette fiche seulement : le pays du visiteur se choisit au bas des pages.
+  const mine = useHomeCountry();
+  const [home, setCountry] = useState(mine);
+  useEffect(() => setCountry(mine), [mine, sid]);
   const max = compact ? 3 : 6;
   const pubs = useQuery({ queryKey: ["story-pubs", sid], queryFn: () => storyPublications(sid), staleTime: Infinity, enabled: total > 0 });
-  const all = useQuery({ queryKey: ["countries"], queryFn: countries, staleTime: Infinity, enabled: !compact });
   const here = useMemo(
     () => (pubs.data ?? []).filter((p) => p.countrycode === home).sort((a, b) => (b.date || "0").localeCompare(a.date || "0")),
     [pubs.data, home],
@@ -37,11 +36,10 @@ export function WhereToRead({ sid, total, compact = false }: { sid: number; tota
     .slice(0, max)
     .sort((a, b) => (b.date || "0").localeCompare(a.date || "0"));
   const options = useMemo(() => {
-    const has = new Set((pubs.data ?? []).map((p) => p.countrycode));
-    return (all.data ?? [])
-      .map((c) => ({ code: c.code, name: countryName(c.code, c.name), has: has.has(c.code) }))
-      .sort((a, b) => a.name.localeCompare(b.name));
-  }, [all.data, pubs.data]);
+    // Son pays, et ceux où elle est parue.
+    const codes = new Set([mine, ...(pubs.data ?? []).map((p) => p.countrycode)]);
+    return [...codes].map((code) => ({ code, name: countryName(code) })).sort((a, b) => a.name.localeCompare(b.name));
+  }, [mine, pubs.data]);
   // Jamais parue ici : les pays où elle l'est le plus, pour savoir où chercher.
   const elsewhere = useMemo(() => {
     const n = new Map<string, number>();
@@ -49,17 +47,18 @@ export function WhereToRead({ sid, total, compact = false }: { sid: number; tota
     return [...n.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4);
   }, [pubs.data]);
 
-  if (!total) return null;
+  if (!total) return compact ? null : <p className="muted">{t("where.nowhere")}</p>;
+  // Une couverture ou une illustration ne se lit pas.
+  const title = kind === "n" || kind === "k" ? "where.title" : "where.printed";
   return (
     <section className={`where${compact ? " where--compact" : ""}`} aria-labelledby={`where-${sid}`}>
       <div className="where__head">
-        <h2 id={`where-${sid}`}>{t("where.title", { country: countryName(home) })}</h2>
-        {!compact && options.length > 0 && (
-          <Select aria-label={t("home.country")} value={home} onChange={(e) => settings.set({ country: e.target.value })}>
+        <h2 id={`where-${sid}`}>{t(title, { country: countryName(home) })}</h2>
+        {!compact && options.length > 1 && (
+          <Select aria-label={t("home.country")} value={home} onChange={(e) => setCountry(e.target.value)}>
             {options.map((o) => (
               <option key={o.code} value={o.code}>
                 {o.name}
-                {o.has ? "" : ` (${t("where.none")})`}
               </option>
             ))}
           </Select>
@@ -82,7 +81,6 @@ export function WhereToRead({ sid, total, compact = false }: { sid: number; tota
                   {p.publicationTitle} <span className="num">{p.issuecode.slice(p.publicationcode.length).trim()}</span>
                 </span>
                 <span className="where__date num">{year(p.date) || "—"}</span>
-                {ownsIssue(p.issuecode) && <span className="owned-dot">{t("collection.owned")}</span>}
               </Link>
             </li>
           ))}

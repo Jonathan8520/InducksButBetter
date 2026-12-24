@@ -1,7 +1,11 @@
 import { manifest, one, rows } from "../db/client";
+import { dataLanguages } from "../lib/inducks";
+import type { IssueTile } from "./issues";
 
 export interface Stats {
   stories: number;
+  strips: number;
+  covers: number;
   issues: number;
   publications: number;
   creators: number;
@@ -32,24 +36,16 @@ export async function dbInfo(): Promise<DbInfo> {
   };
 }
 
-/** Histoires parues pour la première fois ce mois-ci, il y a `years` ans, les plus rééditées. */
-export async function anniversary(years: number, limit = 10): Promise<{ sids: number[]; month: string }> {
-  const d = new Date();
-  const y = d.getFullYear() - years;
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const start = `${y}-${m}`;
-  const end = `${y}-${m}~`;
-  const r = await rows<{ sid: number }>(
-    `SELECT sid FROM story_search WHERE date >= ? AND date < ? AND kind IN ('n', 'k')
-     ORDER BY pubs DESC LIMIT ?`,
-    [start, end, limit],
-  );
-  return { sids: r.map((x) => x.sid), month: start };
-}
+/** Un numéro d'autrefois, et l'âge qu'il a ce mois-ci. */
+export type OldIssue = IssueTile & { age: number };
 
-export async function storyCount(): Promise<number> {
-  const r = await one<{ n: number }>("SELECT MAX(sid) AS n FROM story_search");
-  return r?.n ?? 0;
+/** Ce qu'on trouvait en kiosque le même mois, il y a vingt, trente, quarante et cinquante ans. */
+export function newsstand(country: string, day = today()): Promise<OldIssue[]> {
+  return rows<OldIssue>(
+    `SELECT age, issuecode, publicationcode, number, title, date, img, ptitle AS publicationTitle
+     FROM newsstand WHERE countrycode = ? AND month = ? ORDER BY age, n`,
+    [country, day.slice(0, 7)],
+  );
 }
 
 /** Jour local au format AAAA-MM-JJ : l'histoire du jour change à minuit chez le visiteur. */
@@ -59,15 +55,16 @@ export function today(): string {
 }
 
 /**
- * Histoire du jour : une vraie histoire (pas une couverture), illustrée, tirée chaque jour
- * parmi les 3 000 plus publiées (table story_pick). Le tirage dépend de la date seule : tout le monde voit la
- * même le même jour.
+ * Histoire du jour : une vraie histoire, parue chez le visiteur et résumée dans sa langue
+ * (table story_pick). Le tirage dépend de la date seule : le même jour, tout le monde voit la même.
  */
 export async function storyOfTheDay(day = today()): Promise<string | null> {
   let h = 2166136261;
   for (const ch of day) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
-  const n = (Math.abs(h) % 3000) + 1;
-  // story_pick : 3 000 histoires numérotées, une seule ligne à lire.
-  const r = await one<{ storycode: string }>("SELECT storycode FROM story_pick WHERE n = ?", [n]);
+  const [lang] = dataLanguages();
+  const r = await one<{ storycode: string }>(
+    "SELECT storycode FROM story_pick WHERE lang = ?1 AND n = ?2 % (SELECT MAX(n) FROM story_pick WHERE lang = ?1) + 1",
+    [lang, Math.abs(h)],
+  );
   return r?.storycode ?? null;
 }

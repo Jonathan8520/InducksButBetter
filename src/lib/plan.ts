@@ -6,8 +6,14 @@
 import type { SortKey } from "../data/search";
 import { norm } from "./text";
 
+export type CountWhat = "stories" | "covers" | "issues" | "publications";
+export type CountBy = "artist" | "writer" | "creator" | "character" | "country" | "year" | "publication";
+
 export interface Plan {
   kind: "stories" | "issue" | "stats";
+  /** Question chiffrée : quoi compter, et par quoi classer (null : un seul nombre). */
+  count: CountWhat;
+  by: CountBy | null;
   characters: string[];
   creators: { name: string; role: "any" | "write" | "draw" }[];
   title: string | null;
@@ -43,6 +49,8 @@ const KIND_CODES: Record<string, string[]> = {
   game: ["g"],
   text: ["t"],
 };
+const COUNTS: CountWhat[] = ["stories", "covers", "issues", "publications"];
+const BYS: CountBy[] = ["artist", "writer", "creator", "character", "country", "year", "publication"];
 const SORTS: Record<string, SortKey> = {
   oldest: "date_asc",
   newest: "date_desc",
@@ -87,6 +95,8 @@ export function readPlan(raw: Record<string, unknown>): Plan {
   if (from && to && from > to) [from, to] = [to, from];
   return {
     kind: raw.kind === "issue" || raw.kind === "stats" ? raw.kind : "stories",
+    count: COUNTS.find((x) => x === raw.count) ?? "stories",
+    by: BYS.find((x) => x === raw.by) ?? null,
     characters: characters.slice(0, MAX_CHARACTERS),
     creators: allCreators.slice(0, MAX_CREATORS),
     title: text(raw.title),

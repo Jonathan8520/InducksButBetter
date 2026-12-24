@@ -5,15 +5,13 @@ import {
   imageSources,
   inducksDownVersion,
   isSourceDown,
-  probeMirror,
+  probeIfSilent,
   reportImage,
   subscribeInducksDown,
   type ImageSize,
 } from "../../lib/images";
 
-// Notre copie des vignettes n'est essayée en premier qu'une fois qu'elle a répondu : on la
-// vérifie dès le chargement du site.
-if (typeof window !== "undefined") void probeMirror();
+if (typeof window !== "undefined") window.setTimeout(probeIfSilent, 4000);
 
 type LoadState = "loading" | "ok" | "error";
 

@@ -4,7 +4,7 @@ import type { TFunction } from "i18next";
 import { Select } from "./ui/Controls";
 import { StoryGallery, StoryList } from "./stories";
 import { formatNumber } from "../lib/format";
-import { bestKind, isKindFilter, KIND_FILTERS, VISUAL_KINDS, type KindCounts, type KindFilter } from "../lib/kinds";
+import { bestKind, isKindFilter, KIND_FILTERS, KIND_GROUPS, VISUAL_KINDS, type KindCounts, type KindFilter, type KindGroup } from "../lib/kinds";
 
 /**
  * Menu des types de contenu : histoires, couvertures, illustrations… avec leur nombre. Les
@@ -50,6 +50,13 @@ export function useKindFallback(kind: KindFilter, setKind: (v: KindFilter) => vo
 export function kindTitle(t: TFunction, kind: KindFilter, total: number, storiesKey: string) {
   const opts = { count: total, n: formatNumber(total) };
   return kind === "stories" ? t(storiesKey, opts) : t(`kindCount.${kind}`, opts);
+}
+
+/** « 1 213 couvertures », « 894 histoires » : le mot suit le type demandé (codes Inducks). */
+export function worksCount(t: TFunction, kinds: string[] | undefined, total: number) {
+  const opts = { count: total, n: formatNumber(total) };
+  const group = (Object.keys(KIND_GROUPS) as KindGroup[]).find((g) => kinds?.length && kinds.every((k) => (KIND_GROUPS[g] as readonly string[]).includes(k)));
+  return group === "stories" ? t("counts.stories", opts) : t(`kindCount.${group ?? "all"}`, opts);
 }
 
 /** Liste pour les histoires et les textes, galerie pour les images (rien tant que la page charge). */

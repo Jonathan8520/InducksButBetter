@@ -4,7 +4,10 @@ export function norm(text: string): string {
     .normalize("NFD")
     .replace(/\p{M}+/gu, "")
     .toLocaleLowerCase("en")
-    .replace(/ß/g, "ss");
+    .replace(/ß/g, "ss")
+    // « œufs » se tape « oeufs » : le clavier français n'a pas de œ.
+    .replace(/œ/g, "oe")
+    .replace(/æ/g, "ae");
 }
 
 /** Clé d'un nom : sans accents ni ponctuation (« Prof. Pardal », « Tic & Tac »). Voir `namekey()` dans scripts/build_db.py. */
@@ -16,6 +19,9 @@ export const nameKey = (name: string) =>
 /** Code d'histoire compacté : minuscules, sans espaces (colonne story_code.code). */
 export const packCode = (code: string) => code.toLowerCase().replace(/\s+/g, "");
 
+/** Petits mots de liaison. « Sans », « sauf » ou « ou » changent le sens : ils n'y sont pas. */
+export const SMALL = /^(?:l|la|le|les|un|une|des|du|de|d|et|en|au|aux|par|sont|the|a|an|and|of|by|in|der|die|das|den|dem|und|von|vom|mit|im|il|lo|gli|i|e|di|da|del|della|dei|con|nel|nella|el|los|las|y|por|o|os|as|do|dos|em|no|na|com|het|een|van|met|door|ist|sind|were|was|is|are)$/;
+
 /**
  * Transforme une saisie libre en requête FTS5 sûre : chaque mot entre guillemets (aucun
  * opérateur ne passe), le dernier en préfixe pour suggérer pendant la frappe.
@@ -26,8 +32,10 @@ export function ftsWords(input: string, prefixLast = true): string | null {
     .split(/[\s\-–—_,.;!?'’/\\]+/u)
     .filter((w) => w.length > 0);
   if (!words.length) return null;
-  return words
-    .map((w, i) => (prefixLast && i === words.length - 1 ? `"${w}"*` : `"${w}"`))
+  // Les mots de liaison ne départagent rien et coûtent cher : « le » est dans un titre français sur cinq.
+  const telling = words.filter((w) => !SMALL.test(w));
+  return (telling.length ? telling : words)
+    .map((w, i, all) => (prefixLast && i === all.length - 1 ? `"${w}"*` : `"${w}"`))
     .join(" ");
 }
 
@@ -36,32 +44,6 @@ export function ftsTrigram(input: string): string | null {
   const q = norm(input).replace(/"/g, " ").replace(/\s+/g, " ").trim();
   if (q.length < 3) return null;
   return `"${q}"`;
-}
-
-/** Échappe pour une expression régulière. */
-export const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-/** Découpe un texte autour des occurrences des mots de la requête (insensible aux accents). */
-export function highlight(text: string, query: string): { text: string; hit: boolean }[] {
-  const words = norm(query)
-    .split(/\s+/)
-    .filter((w) => w.length >= 2);
-  if (!words.length || !text) return [{ text, hit: false }];
-  const n = norm(text);
-  // Le texte normalisé garde les mêmes indices que l'original tant qu'aucun caractère ne
-  // change de longueur (ß excepté) : suffisant pour surligner des titres.
-  if (n.length !== text.length) return [{ text, hit: false }];
-  const re = new RegExp(words.map(escapeRe).join("|"), "g");
-  const parts: { text: string; hit: boolean }[] = [];
-  let last = 0;
-  for (const m of n.matchAll(re)) {
-    const i = m.index ?? 0;
-    if (i > last) parts.push({ text: text.slice(last, i), hit: false });
-    parts.push({ text: text.slice(i, i + m[0].length), hit: true });
-    last = i + m[0].length;
-  }
-  if (last < text.length) parts.push({ text: text.slice(last), hit: false });
-  return parts;
 }
 
 /** Initiales pour les avatars monogrammes. */

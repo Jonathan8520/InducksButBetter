@@ -1,7 +1,7 @@
 {
   "name": "InducksButBetter",
-  "short_name": "Inducks+",
-  "description": "Toutes les BD Disney indexées par Inducks, consultables sans rien télécharger.",
+  "short_name": "InducksButBetter",
+  "description": "Retrouver une BD Disney : par un titre, un auteur, un numéro ou un souvenir.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#ffffff",

@@ -1,6 +1,6 @@
 /**
  * Histoires par année, en barres. Survoler ou parcourir au clavier (flèches) affiche
- * l'année et son total ; cliquer ouvre la recherche limitée à cette année.
+ * l'année et son total ; cliquer ouvre la recherche limitée à cette année (si elle existe).
  */
 import { useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -10,7 +10,7 @@ import { parseYears } from "../lib/years";
 
 const H = 112;
 
-export function YearChart({ years, hrefFor, label }: { years: string | null; hrefFor: (year: number) => string; label: string }) {
+export function YearChart({ years, hrefFor, label }: { years: string | null; hrefFor?: (year: number) => string; label: string }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const data = useMemo(() => parseYears(years), [years]);
@@ -69,14 +69,14 @@ export function YearChart({ years, hrefFor, label }: { years: string | null; hre
             setActive(i);
             return;
           }
-          if (data[i].n) navigate(hrefFor(data[i].year));
+          if (hrefFor && data[i].n) navigate(hrefFor(data[i].year));
         }}
         onKeyDown={(e) => {
           if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
             e.preventDefault();
             const d = e.key === "ArrowRight" ? 1 : -1;
             setActive((a) => Math.max(0, Math.min(data.length - 1, (a ?? (d > 0 ? -1 : data.length)) + d)));
-          } else if (e.key === "Enter" && active !== null && data[active].n) {
+          } else if (e.key === "Enter" && active !== null && hrefFor && data[active].n) {
             navigate(hrefFor(data[active].year));
           }
         }}

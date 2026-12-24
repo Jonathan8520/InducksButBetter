@@ -39,11 +39,14 @@ interface StoryRow {
   img: string | null;
   pubs: number | null;
   local: string | null;
+  /** Sa première page, telle que parue dans la langue du visiteur. */
+  localImg: string | null;
 }
 
 const CARD_COLUMNS = `s.sid, s.storycode, s.title, s.date, s.kind, s.pages, s.num, s.den,
   s.hero, s.creators, s.img, s.pubs,
-  (SELECT t.title FROM story_title t WHERE t.sid = s.sid AND t.lang = ?) AS local`;
+  l.title AS local, l.img AS localImg`;
+const CARD_FROM = "FROM story s LEFT JOIN story_title l ON l.sid = s.sid AND l.lang = ?";
 
 async function toCards(list: StoryRow[]): Promise<StoryCard[]> {
   const credits = new Map(list.map((r) => [r.sid, parseCredits(r.creators)]));
@@ -69,7 +72,7 @@ async function toCards(list: StoryRow[]): Promise<StoryCard[]> {
       credits: cr,
       writers: writers.map((code) => ({ code, name: names.get(code) ?? code })),
       artists: artists.map((code) => ({ code, name: names.get(code) ?? code })),
-      img: r.img,
+      img: r.localImg ?? r.img,
       pubs: r.pubs ?? 0,
     };
   });
@@ -81,7 +84,7 @@ export async function storyCards(sids: number[]): Promise<StoryCard[]> {
   const [lang] = dataLanguages();
   const found = await fanOut<StoryRow>(
     (part) => ({
-      sql: `SELECT ${CARD_COLUMNS} FROM story s WHERE s.sid IN (${placeholders(part.length)})`,
+      sql: `SELECT ${CARD_COLUMNS} ${CARD_FROM} WHERE s.sid IN (${placeholders(part.length)})`,
       params: [lang, ...part],
     }),
     sids,
@@ -94,21 +97,11 @@ export async function storyCards(sids: number[]): Promise<StoryCard[]> {
 export interface StoryDetail extends StoryCard {
   comment: string | null;
   plot: string | null;
-  rows: number | null;
   countries: number;
-  header: { code: string; title: string } | null;
   titles: { lang: string; title: string }[];
   descriptions: { lang: string; text: string }[];
   people: { code: string; name: string; roles: string[] }[];
   characters: { code: string; name: string; comment: string | null }[];
-  versions: {
-    svc: string;
-    kind: string | null;
-    pages: string;
-    rows: number | null;
-    what: string | null;
-    plot: string | null;
-  }[];
   parts: { sid: number; storycode: string; part: string | null; title: string | null; date: string | null }[];
   partOf: { sid: number; storycode: string; title: string | null; part: string | null } | null;
   subseries: { code: string; name: string }[];
@@ -128,13 +121,11 @@ interface StoryDoc {
   pages: number | null;
   num: number | null;
   den: number | null;
-  rows: number | null;
   hero: string | null;
   creators: string | null;
   img: string | null;
   pubs: number | null;
   countries: number | null;
-  header: [string, string] | null;
   first: [string, string | null] | null;
   comment: string | null;
   plot: string | null;
@@ -142,7 +133,6 @@ interface StoryDoc {
   desc: Record<string, string> | null;
   jobs: [string, string][] | null;
   chars: [string, number | null, string | null][] | null;
-  versions: [string, string | null, number | null, number | null, number | null, number | null, string | null][] | null;
   parts: [string, string | null, string | null, string | null][] | null;
   partOf: [string, string | null, string | null] | null;
   series: string[] | null;
@@ -157,7 +147,10 @@ interface StoryDoc {
  */
 export async function storyDetail(code: string): Promise<StoryDetail | null> {
   const [lang] = dataLanguages();
-  const row = await one<{ doc: string }>("SELECT doc FROM story_doc WHERE storycode = ?", [code]);
+  const row = await one<{ doc: string; img: string | null }>(
+    "SELECT doc, (SELECT l.img FROM story_title l WHERE l.sid = d.sid AND l.lang = ?) AS img FROM story_doc d WHERE storycode = ?",
+    [lang, code],
+  );
   if (!row) return null;
   const d = JSON.parse(row.doc) as StoryDoc;
   if (d.hero && /^[^\p{L}\p{N}]+$/u.test(d.hero)) d.hero = null;
@@ -228,25 +221,15 @@ export async function storyDetail(code: string): Promise<StoryDetail | null> {
     credits,
     writers: writers.map((c) => ({ code: c, name: names.get(c) ?? c })),
     artists: artists.map((c) => ({ code: c, name: names.get(c) ?? c })),
-    img: d.img,
+    img: row.img ?? d.img,
     pubs: d.pubs ?? 0,
     comment: d.comment,
     plot: d.plot,
-    rows: d.rows,
     countries: d.countries ?? 0,
-    header: d.header ? { code: d.header[0], title: d.header[1] } : null,
     titles: Object.entries(titles).map(([l, t]) => ({ lang: l, title: t })),
     descriptions: Object.entries(d.desc ?? {}).map(([l, t]) => ({ lang: l, text: t })),
     people,
     characters: chars.map(([cc, , comment]) => ({ code: cc, name: charNames.get(cc) ?? cc, comment })),
-    versions: (d.versions ?? []).map(([svc, kind, pages, num, den, rows_, what]) => ({
-      svc,
-      kind,
-      pages: formatPages(pages, num, den),
-      rows: rows_,
-      what,
-      plot: null,
-    })),
     parts: (d.parts ?? []).map(([storycode, part, title, date], i) => ({ sid: i, storycode, part, title, date })),
     partOf: d.partOf ? { sid: 0, storycode: d.partOf[0], title: d.partOf[1], part: d.partOf[2] } : null,
     subseries: series,
@@ -336,12 +319,12 @@ export async function issueCovers(issuecodes: string[]): Promise<Map<string, str
   return new Map(r.filter((x) => x.img).map((x) => [x.issuecode, x.img as string]));
 }
 
+/** Une histoire connue au hasard : une des 3 000 plus publiées, comme l'histoire du jour. */
 export async function randomStory(): Promise<string | null> {
+  const [lang] = dataLanguages();
   const r = await one<{ storycode: string }>(
-    `SELECT storycode FROM story
-     WHERE sid >= (SELECT abs(random()) % (SELECT MAX(sid) FROM story_search) + 1)
-       AND kind = 'n' AND img IS NOT NULL AND pubs >= 3
-     LIMIT 1`,
+    "SELECT storycode FROM story_pick WHERE lang = ?1 AND n = (SELECT abs(random()) % MAX(n) + 1 FROM story_pick WHERE lang = ?1)",
+    [lang],
   );
   return r?.storycode ?? null;
 }

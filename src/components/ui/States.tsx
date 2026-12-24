@@ -1,7 +1,8 @@
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { AlertTriangle, RotateCcw } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { Button } from "./Button";
+import { routes } from "../../lib/routes";
+import { Button, ButtonLink } from "./Button";
 
 export function Skeleton({ w, h = 14, r, className }: { w?: number | string; h?: number | string; r?: number; className?: string }) {
   return <span className={["skeleton", className].filter(Boolean).join(" ")} style={{ width: w, height: h, borderRadius: r }} aria-hidden />;
@@ -26,10 +27,10 @@ export function Empty({ icon, title, children, action }: { icon?: ReactNode; tit
   );
 }
 
-/** Erreur explicite : ce qui s'est passé, et un moyen de réessayer. */
+/** Ce qui s'est passé, et un moyen de réessayer. Le détail technique va dans la console. */
 export function ErrorState({ error, retry }: { error: unknown; retry?: () => void }) {
   const { t } = useTranslation();
-  const message = error instanceof Error ? error.message : String(error ?? "");
+  useEffect(() => console.warn(error), [error]);
   const offline = typeof navigator !== "undefined" && !navigator.onLine;
   return (
     <div className="empty empty--error" role="alert">
@@ -38,7 +39,6 @@ export function ErrorState({ error, retry }: { error: unknown; retry?: () => voi
       </div>
       <h3>{offline ? t("errors.offlineTitle") : t("errors.title")}</h3>
       <p className="muted">{offline ? t("errors.offline") : t("errors.body")}</p>
-      {message && !offline && <code className="empty__detail">{message}</code>}
       {retry && (
         <div className="empty__action">
           <Button icon={<RotateCcw size={16} />} onClick={retry}>
@@ -53,7 +53,17 @@ export function ErrorState({ error, retry }: { error: unknown; retry?: () => voi
 export function NotFound({ what, children }: { what: string; children?: ReactNode }) {
   const { t } = useTranslation();
   return (
-    <Empty title={t("errors.notFound", { what })} action={children}>
+    <Empty
+      title={t("errors.notFound", { what })}
+      action={
+        <>
+          {children}
+          <ButtonLink to={routes.ask()} variant="secondary">
+            {t("ask.submit")}
+          </ButtonLink>
+        </>
+      }
+    >
       {t("errors.notFoundBody")}
     </Empty>
   );

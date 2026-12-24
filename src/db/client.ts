@@ -30,8 +30,6 @@ export interface QueryResult<T = Row> {
 export interface QueryOptions {
   maxRows?: number;
   timeoutMs?: number;
-  /** Worker dédié (éditeur SQL) : une requête longue n'y bloque pas la navigation. */
-  lane?: "ui" | "lab";
 }
 
 type Pending = { resolve: (v: unknown) => void; reject: (e: Error) => void };
@@ -60,16 +58,7 @@ const CACHE_BYTES = (MODEST ? 16 : 48) * 1024 * 1024;
 
 let nextId = 1;
 const pool: Slot[] = [];
-let lab: Slot | null = null;
 let manifestPromise: Promise<Manifest> | null = null;
-
-/** Trafic cumulé depuis l'ouverture de la page, affiché dans le panneau « réseau ». */
-export const sessionIo = { requests: 0, bytes: 0, queries: 0 };
-const listeners = new Set<() => void>();
-export function onIo(fn: () => void): () => void {
-  listeners.add(fn);
-  return () => listeners.delete(fn);
-}
 
 function spawn(): Slot {
   const worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
@@ -149,10 +138,6 @@ function reopen(seen: number): void {
   }
   pool.length = 0;
   manifestPromise = null;
-  if (lab) {
-    lab.worker.terminate();
-    lab = null;
-  }
   updateListeners.forEach((fn) => fn());
 }
 
@@ -182,14 +167,8 @@ async function queryOnce<T = Row>(
   options: QueryOptions = {},
 ): Promise<QueryResult<T>> {
   ensurePool();
-  let slot: Slot;
-  if (options.lane === "lab") {
-    if (!lab) lab = spawn();
-    slot = lab;
-  } else {
-    await manifestPromise;
-    slot = pick();
-  }
+  await manifestPromise;
+  const slot = pick();
   await slot.ready;
   slot.busy++;
   try {
@@ -200,10 +179,6 @@ async function queryOnce<T = Row>(
       maxRows: options.maxRows,
       timeoutMs: options.timeoutMs ?? 45_000,
     });
-    sessionIo.requests += res.io.requests;
-    sessionIo.bytes += res.io.bytes;
-    sessionIo.queries++;
-    listeners.forEach((fn) => fn());
     if (import.meta.env.DEV) {
       console.debug(
         `[sql] ${res.io.requests} req ${(res.io.bytes / 1024).toFixed(0)} KB ${res.ms.toFixed(0)} ms`,
@@ -248,14 +223,6 @@ export async function fanOut<T = Row>(
     }),
   );
   return results.flat();
-}
-
-/** Arrête l'éditeur SQL en cours (requête trop longue) et prépare un worker neuf. */
-export function cancelLab(): void {
-  if (!lab) return;
-  lab.worker.terminate();
-  for (const p of lab.pending.values()) p.reject(new Error("cancelled"));
-  lab = null;
 }
 
 /** Placeholders « ?, ?, ? » pour une liste IN (…). */

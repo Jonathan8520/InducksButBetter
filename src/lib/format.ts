@@ -34,21 +34,6 @@ export function formatNumber(n: unknown): string {
   return new Intl.NumberFormat(locale()).format(n);
 }
 
-export function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} ${locale().startsWith("fr") ? "o" : "B"}`;
-  const units = ["Ko", "Mo", "Go"];
-  let v = bytes / 1024;
-  let u = 0;
-  while (v >= 1024 && u < units.length - 1) {
-    v /= 1024;
-    u++;
-  }
-  const isFr = locale().startsWith("fr");
-  const label = isFr ? units[u] : units[u].replace("o", "B");
-  const n = new Intl.NumberFormat(locale(), { maximumFractionDigits: v < 10 ? 1 : 0, minimumFractionDigits: v < 10 ? 1 : 0 });
-  return `${n.format(v)} ${label}`;
-}
-
 /** Pages d'une histoire : entières, fraction, ou les deux (« 10 ½ »). */
 export function formatPages(pages: unknown, num?: unknown, den?: unknown): string {
   const p = typeof pages === "number" && pages > 0 ? pages : 0;
@@ -76,3 +61,26 @@ export function yearSpan(first: unknown, last: unknown): string {
   if (!a || !b || a === b) return a || b;
   return `${a}–${b}`;
 }
+
+/** « FRF 15 » → « 15 F ». Les prix composés (« FRF 15; BEF 105 ») sont lus un par un. */
+export function formatPrice(raw: string | null): string {
+  // « FRF??? » : le prix n'est pas connu.
+  if (!raw || raw.includes("?")) return "";
+  return raw
+    .split(/\s*[;,]\s*(?=[A-Z]{3} )/)
+    .map((part) => {
+      const m = part.match(/^([A-Z]{3}) (\d+(?:\.\d+)?)$/);
+      if (!m) return part;
+      const n = Number(m[2]);
+      const digits = Number.isInteger(n) ? 0 : 2;
+      try {
+        return new Intl.NumberFormat(locale(), { style: "currency", currency: m[1], currencyDisplay: "narrowSymbol", minimumFractionDigits: digits, maximumFractionDigits: digits }).format(n);
+      } catch {
+        return part;
+      }
+    })
+    .join(", ");
+}
+
+/** Le format, s'il est simple. « 25.5 x 17.5 cm(1-88),19 x 27.5 cm(89-223)… » n'éclaire personne. */
+export const shortSize = (raw: string | null): string => (raw && raw.length <= 24 ? raw : "");

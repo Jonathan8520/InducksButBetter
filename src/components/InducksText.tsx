@@ -9,7 +9,9 @@
  */
 import { Fragment } from "react";
 import { Link } from "react-router-dom";
+import { useTranslation } from "react-i18next";
 import { routes } from "../lib/routes";
+import { Disclosure } from "./ui/Controls";
 
 const TAG = /<(creator|studio|hero|universe|publication|issue|story)\s+([^>]*)>([^<]*)<\/\1>/g;
 
@@ -64,10 +66,19 @@ function linkify(text: string, key: () => number): React.ReactNode[] {
   return out;
 }
 
-export function InducksText({ text: raw, className }: { text: string | null | undefined; className?: string }) {
+/**
+ * Les résumés d'Inducks désignent les héros par leur code (« DD and HDL visit US »). `names`,
+ * code → nom, les remet en clair ; seuls les personnages de l'histoire y sont. « US » devant un
+ * nom commun reste les États-Unis.
+ */
+function spellOut(text: string, names: Map<string, string>): string {
+  return text.replace(/\b[A-Z]{2,4}\b(?! (?:army|navy|dollars?|government|president|Army|Navy|Government|President))/g, (code) => names.get(code) ?? code);
+}
+
+export function InducksText({ text: raw, className, names, lang }: { text: string | null | undefined; className?: string; names?: Map<string, string>; lang?: string }) {
   if (!raw) return null;
   // Les sauts de ligne d'Inducks sont parfois écrits « <br> ».
-  let text = raw
+  let text = (names?.size ? spellOut(raw, names) : raw)
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(PHP_LINK, (_m, page: string, code: string, label: string) => {
       const entity = PHP_ENTITY[page.toLowerCase()];
@@ -106,5 +117,21 @@ export function InducksText({ text: raw, className }: { text: string | null | un
     last = m.index + m[0].length;
   }
   if (last < text.length) parts.push(...linkify(text.slice(last), () => k++));
-  return <p className={["prose", className].filter(Boolean).join(" ")}>{parts}</p>;
+  // La langue du texte, quand ce n'est pas celle du site : le navigateur peut alors proposer de le traduire.
+  return (
+    <p className={["prose", className].filter(Boolean).join(" ")} lang={lang}>
+      {parts}
+    </p>
+  );
+}
+
+/** Le commentaire d'une fiche, presque toujours en anglais et destiné à ceux qui la tiennent. */
+export function InducksNote({ text }: { text: string | null | undefined }) {
+  const { t } = useTranslation();
+  if (!text) return null;
+  return (
+    <Disclosure title={t("common.note")}>
+      <InducksText text={text} />
+    </Disclosure>
+  );
 }

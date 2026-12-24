@@ -9,7 +9,7 @@
  * plafonnée sans facturation ; une fois épuisée, l'appel échoue et le client se débrouille
  * sans (src/lib/ai.ts). Une question déjà posée est rendue par le cache, sans rien consommer.
  */
-import { extractJson, extractSql } from "../_lib/answer";
+import { extractJson } from "../_lib/answer";
 import { buildMessages, MAX_TOKENS, type AskRequest, type AskTask, type ChatMessage } from "../_lib/askPrompt";
 
 interface Env {
@@ -33,7 +33,6 @@ const LLAMA = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 const MODELS: Record<AskTask, string[]> = {
   plan: [GEMMA, GLM, LLAMA],
   pick: [GEMMA, GLM, LLAMA],
-  sql: [GEMMA, LLAMA],
   // Se souvenir d'un titre demande un modèle plus gros ; la consigne est minuscule, donc peu chère.
   recall: [LLAMA, GEMMA],
 };
@@ -43,9 +42,9 @@ const CACHE_SECONDS = 7 * 24 * 3600;
 /** Une vraie demande tient en quelques Ko (la plus longue : 14 résumés à relire). */
 const MAX_BODY = 20_000;
 /** Au-delà, un modèle muet est abandonné (ms). */
-const PATIENCE_MS: Record<AskTask, number> = { plan: 11_000, recall: 9_000, pick: 9_000, sql: 18_000 };
+const PATIENCE_MS: Record<AskTask, number> = { plan: 11_000, recall: 9_000, pick: 9_000 };
 /** Le même modèle répond en une seconde, ou en dix. Passé ce délai, le suivant part aussi. */
-const LATE_MS: Record<AskTask, number> = { plan: 2_500, recall: 3_000, pick: 2_500, sql: 6_000 };
+const LATE_MS: Record<AskTask, number> = { plan: 2_500, recall: 3_000, pick: 2_500 };
 
 const json = (body: unknown, status = 200, cache = "no-store") =>
   new Response(JSON.stringify(body), {
@@ -69,7 +68,7 @@ function textOf(out: unknown): string | null {
 }
 
 /** Une réponse coupée ou illisible ne se rend pas, et surtout ne se garde pas une semaine. */
-const usable = (task: AskTask, text: string) => (task === "sql" ? !!extractSql(text) : !!extractJson(text));
+const usable = (text: string) => !!extractJson(text);
 
 function inTime<T>(ms: number, work: Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout>;
@@ -102,7 +101,7 @@ function firstUsable(task: AskTask, models: string[], run: (model: string) => Pr
           const text = textOf(out)
             ?.replace(/<think>[\s\S]*?<\/think>/g, "")
             .trim();
-          if (!text || !usable(task, text)) throw new Error(text ? "unreadable" : "empty");
+          if (!text || !usable(text)) throw new Error(text ? "unreadable" : "empty");
           if (done) return;
           done = true;
           clearTimeout(late);

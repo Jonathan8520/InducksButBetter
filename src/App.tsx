@@ -3,6 +3,7 @@ import { Navigate, Route, Routes, useLocation, useParams, useSearchParams } from
 import { AppShell } from "./components/layout/AppShell";
 import { ErrorState, Skeleton } from "./components/ui/States";
 import Home from "./pages/Home";
+import { useHomeCountry } from "./lib/homeCountry";
 import { routes } from "./lib/routes";
 
 /**
@@ -64,15 +65,11 @@ const Creators = page(() => import("./pages/Creators").then((m) => ({ default: m
 const Creator = page(() => import("./pages/Creators").then((m) => ({ default: m.Creator })));
 const Characters = page(() => import("./pages/Characters").then((m) => ({ default: m.Characters })));
 const Character = page(() => import("./pages/Characters").then((m) => ({ default: m.Character })));
-const Universes = page(() => import("./pages/Characters").then((m) => ({ default: m.Universes })));
 const Universe = page(() => import("./pages/Characters").then((m) => ({ default: m.Universe })));
-const SeriesList = page(() => import("./pages/Series").then((m) => ({ default: m.SeriesList })));
+const Sagas = page(() => import("./pages/Series").then((m) => ({ default: m.Sagas })));
 const Series = page(() => import("./pages/Series").then((m) => ({ default: m.Series })));
-const Publisher = page(() => import("./pages/Series").then((m) => ({ default: m.Publisher })));
-const Collection = page(() => import("./pages/Collection"));
+const OldCollection = page(() => import("./pages/OldCollection"));
 const Ask = page(() => import("./pages/Ask"));
-const Lab = page(() => import("./pages/Lab"));
-const Settings = page(() => import("./pages/Settings"));
 const About = page(() => import("./pages/About"));
 const NotFoundPage = page(() => import("./pages/About").then((m) => ({ default: m.NotFoundPage })));
 
@@ -90,6 +87,10 @@ function FromInducks({ to }: { to: (code: string) => string }) {
   const [params] = useSearchParams();
   const code = params.get("c");
   return <Navigate to={code ? to(code) : "/"} replace />;
+}
+
+function HomeMagazines() {
+  return <Navigate to={routes.country(useHomeCountry())} replace />;
 }
 
 function Fallback() {
@@ -120,30 +121,32 @@ export default function App() {
             <Route path="/issues/:country" element={<ToCountry />} />
             <Route path="/issues" element={<ToCountry />} />
             <Route path="/stories" element={<Navigate to="/search" replace />} />
-          <Route path="/story.php" element={<FromInducks to={routes.story} />} />
-          <Route path="/issue.php" element={<FromInducks to={(c) => routes.issue(c)} />} />
-          <Route path="/publication.php" element={<FromInducks to={routes.publication} />} />
-          <Route path="/creator.php" element={<FromInducks to={routes.creator} />} />
-          <Route path="/character.php" element={<FromInducks to={routes.character} />} />
-          <Route path="/universe.php" element={<FromInducks to={routes.universe} />} />
-          <Route path="/subseries.php" element={<FromInducks to={routes.subseries} />} />
-          <Route path="/country.php" element={<FromInducks to={routes.country} />} />
-          <Route path="/publisher.php" element={<FromInducks to={routes.publisher} />} />
+            <Route path="/story.php" element={<FromInducks to={routes.story} />} />
+            <Route path="/issue.php" element={<FromInducks to={(c) => routes.issue(c)} />} />
+            <Route path="/publication.php" element={<FromInducks to={routes.publication} />} />
+            <Route path="/creator.php" element={<FromInducks to={routes.creator} />} />
+            <Route path="/character.php" element={<FromInducks to={routes.character} />} />
+            <Route path="/universe.php" element={<FromInducks to={routes.universe} />} />
+            <Route path="/subseries.php" element={<FromInducks to={routes.subseries} />} />
+            <Route path="/country.php" element={<FromInducks to={routes.country} />} />
+            <Route path="/publisher.php" element={<Navigate to="/magazines" replace />} />
+            <Route path="/magazines" element={<HomeMagazines />} />
             <Route path="/countries" element={<Countries />} />
             <Route path="/countries/:code" element={<Country />} />
             <Route path="/creators" element={<Creators />} />
             <Route path="/creators/:code" element={<Creator />} />
             <Route path="/characters" element={<Characters />} />
             <Route path="/characters/:code" element={<Character />} />
-            <Route path="/universes" element={<Universes />} />
             <Route path="/universes/:code" element={<Universe />} />
-            <Route path="/series" element={<SeriesList />} />
+            <Route path="/series" element={<Sagas />} />
             <Route path="/series/:code" element={<Series />} />
-            <Route path="/publishers/:id" element={<Publisher />} />
-            <Route path="/collection" element={<Collection />} />
+            {/* Pages retirées, dont les liens existent encore. */}
+            <Route path="/universes" element={<Navigate to="/characters" replace />} />
+            <Route path="/publishers/:id" element={<Navigate to="/magazines" replace />} />
+            <Route path="/settings" element={<Navigate to="/" replace />} />
+            <Route path="/collection" element={<OldCollection />} />
             <Route path="/ask" element={<Ask />} />
-            <Route path="/lab" element={<Lab />} />
-            <Route path="/settings" element={<Settings />} />
+            <Route path="/lab" element={<Navigate to="/ask" replace />} />
             <Route path="/about" element={<About />} />
             <Route path="*" element={<NotFoundPage />} />
           </Routes>

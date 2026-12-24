@@ -5,8 +5,8 @@
  *   - liste     : au moins 90 % des histoires rendues sont justes, et il n'en manque pas ;
  *   - souvenir  : l'histoire décrite est dans les trois premières ;
  *   - numéro    : le bon numéro est en tête ;
- *   - chiffres  : la requête écrite par l'assistant donne le bon nom ou le bon chiffre en première
- *                 ligne (ou dans la ligne `row`), d'après une requête de référence écrite à la main.
+ *   - chiffres  : le bon nom ou le bon nombre en première ligne (ou dans la ligne `row`), d'après
+ *                 une requête de référence écrite à la main.
  */
 import { expect, test, vi } from "vitest";
 import { rows } from "./ask_bench.db";
@@ -18,9 +18,11 @@ const real = globalThis.fetch;
 const used = new Map<string, number>();
 vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
   if (!String(url).endsWith("/api/ask")) throw new Error("service extérieur coupé pendant l'essai");
+  // ASK_OFF=1 : seulement les questions que le site lit tout seul ; les autres sont laissées de côté.
+  if (process.env.ASK_OFF) throw new Error("laissée à l'IA");
   const asked = JSON.parse(String(init.body)) as { task: string };
   // ASK_MODEL=modèle pour toutes les tâches, ou ASK_MODEL=plan:modèle pour une seule.
-  const [task, model] = /^(plan|recall|pick|sql):/.test(process.env.ASK_MODEL ?? "") ? process.env.ASK_MODEL!.split(/:(.*)/) : [asked.task, process.env.ASK_MODEL];
+  const [task, model] = /^(plan|recall|pick):/.test(process.env.ASK_MODEL ?? "") ? process.env.ASK_MODEL!.split(/:(.*)/) : [asked.task, process.env.ASK_MODEL];
   const body = { ...asked, model: task === asked.task ? model : undefined };
   const res = await real(URL_, { ...init, body: JSON.stringify(body) });
   const copy = (await res.clone().json().catch(() => ({}))) as { model?: string; error?: string };
@@ -42,13 +44,13 @@ type Case =
 /** « Histoires » : histoires et strips. Une question qui dit « strips » ou « couvertures » ne veut qu'eux. */
 const STORIES = "x.kind IN ('n','k')";
 const topArtist = (code: string) =>
-  `SELECT p.name FROM story_char c JOIN story x ON x.sid=c.sid JOIN story_job j ON j.sid=c.sid AND j.role='a' JOIN person_label p ON p.code=j.personcode WHERE c.charactercode='${code}' AND ${STORIES} GROUP BY p.code ORDER BY COUNT(DISTINCT x.sid) DESC LIMIT 1`;
+  `SELECT j.personcode FROM story_char c JOIN story x ON x.sid=c.sid JOIN story_job j ON j.sid=c.sid AND j.role='a' WHERE c.charactercode='${code}' AND ${STORIES} GROUP BY 1 ORDER BY COUNT(DISTINCT x.sid) DESC LIMIT 1`;
 
 const TUNING: Case[] = [
   { q: "Les histoires de Don Rosa jamais publiées en France", where: `${STORIES} AND x.sid IN (${by("DR")}) AND x.sid NOT IN (${inCountry("fr")})` },
   { q: "les histoires de Carl Barks avec Géo Trouvetou", where: `${STORIES} AND x.sid IN (${by("CB")}) AND x.sid IN (${cast("GY")})` },
   { q: "histoires dessinées par Romano Scarpa dans les années 60", where: `${STORIES} AND x.sid IN (${by("RSc", "ai")}) AND x.date>='1960' AND x.date<'1970'` },
-  { q: "première apparition de Miss Tick", where: `x.sid IN (${cast("MDS")}) AND x.date<>''`, top: "x.date, x.sid LIMIT 1" },
+  { q: "première apparition de Miss Tick", where: `${STORIES} AND x.sid IN (${cast("MDS")}) AND x.date<>''`, top: "x.date, x.sid LIMIT 1" },
   { q: "les plus longues histoires de Cavazzano", where: `${STORIES} AND x.sid IN (${by("GCa")})`, top: "x.pages DESC LIMIT 10" },
   { q: "Which Carl Barks stories were reprinted the most?", where: `${STORIES} AND x.sid IN (${by("CB")})`, top: "x.pubs DESC LIMIT 10" },
   { q: "Floyd Gottfredson Mickey strips from the 1930s", where: `x.kind='k' AND x.sid IN (${by("FG")}) AND x.sid IN (${cast("MM")}) AND x.date>='1930' AND x.date<'1940'` },
@@ -69,12 +71,12 @@ const TUNING: Case[] = [
   { q: "the duck story about the golden helmet and who owns North America", story: ["W OS  408-02"] },
   { q: "Picsou Magazine 300", issue: "fr/PM  300" },
   { q: "Topolino numero 1500", issue: "it/TL 1500" },
-  { q: "les dix personnages les plus fréquents chez Carl Barks", stats: "Donald Duck" },
+  { q: "les dix personnages les plus fréquents chez Carl Barks", stats: "DD" },
   { q: "quel pays a publié le plus de numéros ?", stats: "39748" },
   { q: "combien d'histoires Don Rosa a-t-il dessinées ?", stats: "SELECT COUNT(DISTINCT x.sid) FROM story x JOIN story_job j ON j.sid=x.sid WHERE j.personcode='DR' AND j.role='a' AND x.kind IN ('n','k')" },
   { q: "qui a dessiné le plus d'histoires avec Géo Trouvetou ?", stats: topArtist("GY") },
-  { q: "How many stories were first published each year in Italy?", stats: "SELECT COUNT(*) FROM story_country WHERE countrycode='it' AND first LIKE '1990%'", row: "1990" },
-  { q: "avec qui Cavazzano a-t-il le plus travaillé ?", stats: "SELECT p.name FROM person_top t JOIN person_label p ON p.code = t.other WHERE t.code='GCa' AND t.kind='co' AND t.rank=1" },
+  { q: "How many stories were first published each year in Italy?", stats: "SELECT COUNT(*) FROM story_country c JOIN story x ON x.sid=c.sid WHERE c.countrycode='it' AND c.first LIKE '1990%' AND x.kind IN ('n','k')", row: "1990" },
+  { q: "avec qui Cavazzano a-t-il le plus travaillé ?", stats: "SELECT j.personcode FROM story_job j JOIN story x ON x.sid=j.sid WHERE x.kind IN ('n','k') AND j.role<>'r' AND j.personcode NOT IN ('GCa','?','-') AND x.sid IN (SELECT sid FROM story_job WHERE personcode='GCa' AND role<>'r') GROUP BY 1 ORDER BY COUNT(DISTINCT x.sid) DESC LIMIT 1" },
 ];
 
 const CONTROL: Case[] = [
@@ -85,7 +87,7 @@ const CONTROL: Case[] = [
   { q: "Geschichten von Don Rosa mit Gundel Gaukeley", where: `${STORIES} AND x.sid IN (${by("DR")}) AND x.sid IN (${cast("MDS")})` },
   { q: "les histoires les plus publiées avec Fantomiald", where: `${STORIES} AND x.sid IN (${cast("PK")})`, top: "x.pubs DESC LIMIT 10" },
   { q: "verhalen getekend door Daan Jippes uit de jaren 90", where: `${STORIES} AND x.sid IN (${by("DJi", "ai")}) AND x.date>='1990' AND x.date<'2000'` },
-  { q: "où est apparu Gripsou pour la première fois ?", where: `x.sid IN (${cast("FLG")}) AND x.date<>''`, top: "x.date, x.sid LIMIT 1" },
+  { q: "où est apparu Gripsou pour la première fois ?", where: `${STORIES} AND x.sid IN (${cast("FLG")}) AND x.date<>''`, top: "x.date, x.sid LIMIT 1" },
   { q: "Donald voit à quoi ressemblerait Donaldville s'il n'était jamais né", story: ["D 93574"] },
   { q: "Miss Tick change la gravité et Picsou et Donald tombent sur le côté", story: ["D 96001"] },
   { q: "les Rapetou ont un rayon qui supprime la friction", story: ["AR 106"] },
@@ -100,8 +102,8 @@ const CONTROL: Case[] = [
   { q: "Uncle Scrooge #285", issue: "us/US  285" },
   { q: "quel dessinateur a le plus dessiné Miss Tick ?", stats: topArtist("MDS") },
   { q: "How many issues were published in Italy in 1990?", stats: "SELECT COUNT(*) FROM issue WHERE countrycode='it' AND date LIKE '1990%'" },
-  { q: "how many stories did Rodolfo Cimino write?", stats: "SELECT COUNT(DISTINCT x.sid) FROM story x JOIN story_job j ON j.sid=x.sid WHERE j.personcode='RCi' AND j.role='w' AND x.kind IN ('n','k')" },
-  { q: "quali personaggi compaiono di più nelle storie di Romano Scarpa?", stats: "SELECT c.name FROM person_top t JOIN character c ON c.code = t.other WHERE t.code='RSc' AND t.kind='character' AND t.rank=1" },
+  { q: "how many stories did Rodolfo Cimino write?", stats: "SELECT COUNT(DISTINCT x.sid) FROM story x JOIN story_job j ON j.sid=x.sid WHERE j.personcode='RCi' AND j.role IN ('p','w') AND x.kind IN ('n','k')" },
+  { q: "quali personaggi compaiono di più nelle storie di Romano Scarpa?", stats: "SELECT c.charactercode FROM story_char c JOIN story x ON x.sid=c.sid WHERE x.kind IN ('n','k') AND x.sid IN (SELECT sid FROM story_job WHERE personcode='RSc' AND role<>'r') GROUP BY 1 ORDER BY COUNT(*) DESC LIMIT 1" },
 ];
 
 /** Écrites après les dernières corrections, et posées une seule fois avant d'être publiées ici. */
@@ -117,25 +119,21 @@ const FRESH: Case[] = [
   { q: "Scrooge looks for the crown of Genghis Khan and meets the abominable snowman", story: ["W US   14-02"] },
   { q: "Donald und die Neffen geraten im Urlaub in einen Waldbrand", story: ["W VP    1-01"] },
   { q: "Almanacco Topolino 150", issue: "it/AT  150" },
-  { q: "wer hat die meisten Geschichten mit Daniel Düsentrieb geschrieben?", stats: "Larry Knighton" },
+  { q: "wer hat die meisten Geschichten mit Daniel Düsentrieb geschrieben?", stats: "LKn" },
   { q: "combien de couvertures Don Rosa a-t-il dessinées ?", stats: "SELECT COUNT(*) FROM person_story WHERE code='DR' AND kind='c' AND roles LIKE '%a%'" },
   { q: "quel pays a le plus de publications différentes ?", stats: "SELECT publications FROM country ORDER BY publications DESC LIMIT 1" },
 ];
 
-const { sqlHints } = await import("../src/data/ask");
-
 async function grade(c: Case): Promise<{ ok: boolean; note: string }> {
   const { answerQuestion } = await import("../src/data/ask");
-  const { searchAllSids } = await import("../src/data/search");
+  const { hits } = await import("../src/data/search");
   const a = await answerQuestion(c.q);
   if ("stats" in c) {
-    if (a.type !== "stats") return { ok: false, note: a.type };
     const want = c.stats.startsWith("SELECT") ? String(Object.values((await rows<Record<string, unknown>>(c.stats))[0])[0]) : c.stats;
-    const { askSql } = await import("../src/data/askSql");
-    const got = await askSql(c.q, { hints: sqlHints(a.resolved) });
-    const found = got?.result?.rows ?? [];
-    const first = Object.values((c.row ? found.find((r) => Object.values(r).map(String).includes(c.row!)) : found[0]) ?? {}).map(String);
-    return { ok: first.includes(want), note: `${first.join(", ") || got?.error || "rien"} (attendu : ${want})` };
+    // Un nombre seul est en tête de la liste d'histoires ; sinon, la première ligne du classement.
+    const line = a.type === "figure" ? (c.row ? a.figure.rows.find((x) => x.label === c.row) : a.figure.rows[0]) : null;
+    const got = a.type === "stories" && !a.uncounted ? [String(a.total)] : line ? [String(line.n), decodeURIComponent(line.to?.split("/").pop() ?? "")] : [];
+    return { ok: got.includes(want), note: `${a.type} ${got.join(", ") || "rien"} (attendu : ${want})` };
   }
   if ("issue" in c) return { ok: a.type === "issues" && a.issues[0]?.issuecode === c.issue, note: a.type === "issues" ? (a.issues[0]?.issuecode ?? "aucun") : a.type };
   if ("story" in c) {
@@ -144,17 +142,13 @@ async function grade(c: Case): Promise<{ ok: boolean; note: string }> {
     const rank = sids.findIndex((s) => c.story.includes(codes.find((r) => r.sid === s)?.storycode ?? "")) + 1;
     return { ok: rank >= 1 && rank <= 3, note: `${a.type}, rang ${rank || "-"}` };
   }
-  if (a.type === "stats" && c.top) {
-    // « Les plus réimprimées » peut aussi arriver en tableau : on y compare les codes.
-    const { askSql } = await import("../src/data/askSql");
-    const got = (await askSql(c.q, { hints: sqlHints(a.resolved) }))?.result?.rows ?? [];
-    const want = await rows<{ storycode: string }>(`SELECT s.storycode FROM story_search x JOIN story s ON s.sid=x.sid WHERE ${c.where} ORDER BY ${c.top}`);
-    const good = got.slice(0, want.length).filter((r) => want.some((w) => Object.values(r).includes(w.storycode))).length;
-    return { ok: good >= 0.9 * want.length, note: `tableau, ${good} justes sur ${want.length}` };
-  }
   if (a.type !== "stories") return { ok: false, note: a.type };
   const gold = (await rows<{ sid: number }>(`SELECT x.sid FROM story_search x WHERE ${c.where}${c.top ? ` ORDER BY ${c.top}` : ""}`)).map((r) => r.sid);
-  const got = c.top ? a.sids.slice(0, gold.length) : await searchAllSids(a.filters, 20_000);
+  const all = async () => {
+    const { withSql, params } = hits(a.filters);
+    return (await rows<{ sid: number }>(`${withSql} SELECT sid FROM hits`, params)).map((x) => x.sid);
+  };
+  const got = c.top ? a.sids.slice(0, gold.length) : await all();
   const good = got.filter((s) => gold.includes(s)).length;
   const precision = got.length ? good / got.length : 0;
   const recall = gold.length ? good / gold.length : 0;
@@ -165,12 +159,14 @@ for (const [name, cases] of [["réglage", TUNING], ["contrôle", CONTROL], ["neu
   test(name, async () => {
     const lines: string[] = [];
     let ok = 0;
+    let left = 0;
     const times: number[] = [];
     for (let i = 0; i < cases.length; i += 6) {
       await Promise.all(
         cases.slice(i, i + 6).map(async (c) => {
           const t = Date.now();
           const r = await grade(c).catch((e: unknown) => ({ ok: false, note: String(e).slice(0, 200) }));
+          if (process.env.ASK_OFF && r.note.includes("laissée à l'IA")) return void left++;
           times.push(Date.now() - t);
           if (r.ok) ok++;
           lines.push(`${r.ok ? "  ok   " : "  RATÉ "} ${c.q}  (${r.note})`);
@@ -178,7 +174,7 @@ for (const [name, cases] of [["réglage", TUNING], ["contrôle", CONTROL], ["neu
       );
     }
     times.sort((a, b) => a - b);
-    process.stdout.write(`\n${name} : ${ok}/${cases.length}, temps médian ${times[times.length >> 1]} ms\n${lines.join("\n")}\n${JSON.stringify([...used])}\n`);
-    expect(ok).toBeGreaterThan(0);
+    process.stdout.write(`\n${name} : ${ok}/${cases.length - left}${left ? ` (${left} laissées à l'IA)` : ""}, temps médian ${times[times.length >> 1]} ms\n${lines.join("\n")}\n${JSON.stringify([...used])}\n`);
+    if (!process.env.ASK_OFF) expect(ok).toBeGreaterThan(0);
   });
 }

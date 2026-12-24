@@ -1,7 +1,7 @@
 import { useEffect, type ReactNode } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import { Link } from "react-router-dom";
-import { ChevronRight, ExternalLink } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 /** Enveloppe de page : titre du document et apparition discrète au changement de route. */
@@ -111,11 +111,3 @@ export function Facts({ items }: { items: [ReactNode, ReactNode][] }) {
   );
 }
 
-export function ExternalLinkBtn({ href, children }: { href: string; children: ReactNode }) {
-  return (
-    <a className="btn btn--ghost btn--sm" href={href} target="_blank" rel="noreferrer">
-      <span>{children}</span>
-      <ExternalLink size={14} />
-    </a>
-  );
-}
