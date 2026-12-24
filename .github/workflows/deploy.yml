@@ -182,6 +182,8 @@ jobs:
           test -f data/inducks.sqlite || { echo "::error::Aucune base disponible (ni neuve, ni en cache)"; exit 1; }
           echo "::warning::inducks.org injoignable : la dernière base valide est republiée."
           python scripts/build_db.py --upgrade data/inducks.sqlite
+          # Contrôlée avant d'aller en cache : une base refusée ne doit pas devenir « celle du jour ».
+          python scripts/check_db.py data/inducks.sqlite
 
       - name: Mettre la base en cache
         if: steps.build.outcome == 'success' || steps.upgrade.outcome == 'success'

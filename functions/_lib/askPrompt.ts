@@ -80,7 +80,7 @@ Rules:
 - Per year: GROUP BY substr(date, 1, 4), keeping dates that start with a digit. Never use strftime. Stories printed for the first time in a country, per year: SELECT substr(first, 1, 4) AS year, COUNT(*) AS stories FROM story_country WHERE countrycode = 'dk' AND first GLOB '[0-9]*' GROUP BY 1 ORDER BY 1, never joined with story (too slow).
 - For "who most" or "which most", return the first 20 rows with the figure, best first, not only one row.
 - The database is read over the network page by page: every scanned row costs time. story.pubs (number of printings) and story.countries are precomputed: use them, never COUNT over story_pub for that.
-- Name the columns with these words when they fit: name, title, date, year, stories, issues, printings, countries, pages, total. Keep the code column named storycode, issuecode, publicationcode, personcode or charactercode: the site turns those into links.
+- Name the columns with these words when they fit: name, title, date, year, stories, issues, printings, countries, pages, total. For a list of stories, issues, publications, people or characters, always select its code column too, named storycode, issuecode, publicationcode, personcode or charactercode: the site turns those into links.
 - story.date and issue.date are text 'YYYY-MM-DD' with variable precision: compare with prefixes, e.g. date >= '1950' AND date < '1960'.
 
 Schema:

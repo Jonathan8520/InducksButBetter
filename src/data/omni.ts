@@ -91,7 +91,7 @@ async function publications(q: string) {
   );
 }
 
-async function series(q: string) {
+export async function series(q: string) {
   const match = ftsTrigram(q);
   if (!match) return [];
   const [lang] = dataLanguages();
@@ -122,6 +122,14 @@ export interface PublicationHit {
   issues: number;
 }
 
+/** Toutes les publications, code et titre : deux ou trois tranches, moins qu'une recherche dans l'index. */
+let labels: Promise<(PublicationHit & { key: string })[]> | null = null;
+function publicationLabels() {
+  labels ??= rows<PublicationHit>("SELECT code, title, issues FROM publication_label").then((list) => list.map((p) => ({ ...p, key: nameKey(p.title ?? "") })));
+  labels.catch(() => (labels = null));
+  return labels;
+}
+
 /**
  * Les publications d'un nom ou d'un code (« Picsou Magazine », « PM », « fr/PM »), la plus
  * probable d'abord : titre exact, puis pays du visiteur, puis nombre de numéros. Le tri se fait
@@ -129,23 +137,24 @@ export interface PublicationHit {
  * avant de trier perdait les plus grandes.
  */
 export async function publicationsByName(name: string, limit = 12): Promise<PublicationHit[]> {
-  const COLUMNS = "SELECT code, title, issues FROM publication_label";
-  if (/^[a-z]{2}\/\S+$/i.test(name)) return rows<PublicationHit>(`${COLUMNS} WHERE code = ? COLLATE NOCASE`, [name]);
-  const short = /^[A-Za-z0-9]{1,6}$/.test(name);
-  const match = ftsTrigram(name);
-  const [byCode, byTitle] = await Promise.all([
-    short ? rows<PublicationHit>(`${COLUMNS} WHERE code LIKE ? LIMIT 40`, [`%/${name}`]) : ([] as PublicationHit[]),
-    match ? rows<PublicationHit>(`${COLUMNS} WHERE code IN (SELECT key FROM fts_publication WHERE fts_publication MATCH ?)`, [match]) : ([] as PublicationHit[]),
-  ]);
+  const all = await publicationLabels();
+  const code = name.trim().toLowerCase();
+  if (/^[a-z]{2}\/\S+$/.test(code)) return all.filter((p) => p.code.toLowerCase() === code);
   const want = nameKey(name);
+  if (!want) return [];
   const home = `${homeCountry()}/`;
-  const rank = (p: PublicationHit) => {
-    const title = nameKey(p.title ?? "");
-    return (title === want || byCode.includes(p) ? 0 : title.startsWith(want) ? 2 : 4) + (p.code.startsWith(home) ? 0 : 1);
+  const rank = (p: PublicationHit & { key: string }) => {
+    const exact = p.key === want || p.code.slice(3).toLowerCase() === code;
+    return (exact ? 0 : p.key.startsWith(want) ? 2 : 4) + (p.code.startsWith(home) ? 0 : 1);
   };
-  return [...byCode, ...byTitle.filter((p) => !byCode.some((c) => c.code === p.code))]
-    .sort((a, b) => rank(a) - rank(b) || b.issues - a.issues)
-    .slice(0, limit);
+  let found = all.filter((p) => p.key.includes(want) || p.code.slice(3).toLowerCase() === code);
+  // Un autre nom de la publication (« Kalle Anka & C:o » a changé de titre) : dans l'index.
+  const match = found.length ? null : ftsTrigram(name);
+  if (match) {
+    const keys = new Set((await rows<{ key: string }>("SELECT key FROM fts_publication WHERE fts_publication MATCH ?", [match])).map((x) => x.key));
+    found = all.filter((p) => keys.has(p.code));
+  }
+  return found.sort((x, y) => rank(x) - rank(y) || y.issues - x.issues).slice(0, limit);
 }
 
 const ISSUE = `SELECT i.issuecode, i.publicationcode, i.number, i.title, i.date, i.img, p.title AS publicationTitle

@@ -132,7 +132,7 @@ const fr = {
     counting: "Je compte…",
     understood: "Compris :",
     edit: "Changer les critères",
-    unknown: "Pas trouvé dans la base : {{names}}. La réponse n'en tient pas compte.",
+    unknown: "Pas reconnu, ou pas pris en compte : {{names}}.",
     found: "C'est sans doute celle-ci",
     maybe: "La plus proche de votre description",
     others: "Autres pistes",

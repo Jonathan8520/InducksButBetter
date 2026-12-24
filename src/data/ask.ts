@@ -11,7 +11,7 @@ import { ask, extractJson } from "../lib/ai";
 import { ftsTrigram, ftsWords, nameKey, norm } from "../lib/text";
 import { exactStoryCode, issues as issuesIn, issuesByName, issuesOf, issueYear, publicationsByName, type IssueHit, type PublicationHit } from "./omni";
 import { closestInQuestion, plotWords, readPlan, stem, type Plan } from "../lib/plan";
-import { countryName } from "../lib/inducks";
+import { countryName, dataLanguages } from "../lib/inducks";
 import { hasCriteria, keepMatching, searchStories, type SearchFilters } from "./search";
 
 // --- Noms -> codes ------------------------------------------------------------------------
@@ -33,9 +33,12 @@ const withoutAnd = (name: string) =>
     .filter((w) => !/^(?:and|et|und|e|y|en|og|och|ja)$/.test(w))
     .join(" ");
 
+/** Inducks range aussi des fiches comme « (no one) » ou « unknown / Mexican studio ». */
+const REAL = "name NOT LIKE '(%' AND name NOT LIKE 'unknown%'";
+
 /** Nom exact, dans n'importe quelle langue : une seule lecture (table name_index). */
 async function exactName(table: "person" | "character", name: string): Promise<Named | null> {
-  const [found] = await rows<Named>("SELECT code, name, stories FROM name_index WHERE norm = ? AND kind = ? ORDER BY stories DESC LIMIT 1", [
+  const [found] = await rows<Named>(`SELECT code, name, stories FROM name_index WHERE norm = ? AND kind = ? AND ${REAL} ORDER BY stories DESC LIMIT 1`, [
     nameKey(name),
     table === "person" ? "p" : "c",
   ]);
@@ -153,7 +156,7 @@ export async function resolvePlan(plan: Plan, q: string): Promise<Resolved> {
     sort: plan.sort ?? "pubs",
   };
   const nothing = !characters.length && !creators.length && !filters.q && !plan.from && !plan.to && !filters.publishedIn && !filters.notPublishedIn && !plan.pagesMin && !plan.pagesMax;
-  return { filters, characters, creators, unknown, empty: nothing && (unknown.length > 0 || (!plan.types.length && !plan.sort)) };
+  return { filters, characters, creators, unknown, empty: nothing && (unknown.length > plan.dropped.length || (!plan.types.length && !plan.sort)) };
 }
 
 /** Codes déjà reconnus, donnés à l'assistant quand il doit écrire une requête. */
@@ -333,13 +336,20 @@ export async function makePlan(q: string, signal?: AbortSignal): Promise<Plan> {
   return readPlan(raw);
 }
 
+/** Une publication et rien d'autre à chercher : ses numéros. « Les plus longues histoires de Topolino » n'en est pas. */
+const wantsIssues = (p: Plan) =>
+  p.kind !== "stats" &&
+  !p.characters.length && !p.creators.length && !p.plot.length && !p.title && !p.in.length && !p.notIn.length && !p.pagesMin && !p.pagesMax &&
+  (p.kind === "issue" || (!p.types.some((k) => k !== "n" && k !== "k") && (!p.sort || p.sort === "date_desc" || p.sort === "date_asc")));
+
 /** Où en est la réponse, pour le dire pendant l'attente. */
 export type Stage = "reading" | "searching";
 
 export async function answerQuestion(q: string, signal?: AbortSignal, onStage?: (stage: Stage) => void): Promise<Answer> {
   // Un code d'histoire, un titre de magazine et un numéro : lus sans assistant.
   if (/\d/.test(q) && q.split(/\s+/).length <= 7) {
-    const storycode = await exactStoryCode(q);
+    // Un nombre seul (« 1985 », « 80s ») est une année : la base a pourtant des codes de ce genre.
+    const storycode = /\p{L}/u.test(q) && !/^\d+s$/i.test(q) ? await exactStoryCode(q) : null;
     if (storycode) return { type: "story", storycode };
     const exact = (await issuesIn(q)).filter((i) => nameKey(`${i.publicationTitle} ${i.number}`) === nameKey(q));
     if (exact.length) return { type: "issues", issues: exact, what: q, sure: exact.length === 1 };
@@ -356,7 +366,7 @@ export async function answerQuestion(q: string, signal?: AbortSignal, onStage?: 
     if (issues.length || plan.kind === "issue") {
       return { type: "issues", issues, what: `${publication} ${number}`, sure: issues.length === 1 && (!from || issueYear(issues[0]) === from) };
     }
-  } else if (publication && plan.kind !== "stats" && !plan.characters.length && !plan.creators.length && !plan.plot.length) {
+  } else if (publication && wantsIssues(plan)) {
     // « Le dernier numéro de Picsou Magazine », « Picsou Magazine en 1985 ».
     const [of] = await publicationsByName(publication, 1);
     if (of) return { type: "issues", issues: await issuesOf(of.code, from), what: of.title, sure: false, of };
@@ -373,63 +383,108 @@ export async function answerQuestion(q: string, signal?: AbortSignal, onStage?: 
 }
 
 /** « Jamais publié en France », « unpublished in Italy »… */
-const NEVER = /\b(?:jamais|inedit\w*|never|unpublished|nie|niemals|unveroffentlicht\w*|mai pubblicat\w*|nunca|nooit|ongepubliceerd\w*)\b/;
+const NEVER = /^(?:jamais|inedit\w*|never|unpublished|nie|niemals|unveroffentlicht\w*|mai|nunca|nooit|ongepubliceerd\w*)$/;
+/** Un pays n'est un critère que si la question parle de parution : « Island in the Sky » n'est pas l'Islande. */
+const PRINTED = /\b(?:publi|unpubli|paru|inedit|edite|print|erschien|veroffentlich|unveroffentlich|pubblic|uscit|uitgeg|versche|ongepubli)/;
 /** Mots qui tournent autour d'une question sans rien raconter. */
-const FILLER = /^(?:publi\w*|unpubli\w*|pubblic\w*|veroffent\w*|erschien\w*|verschen\w*|jamais|never|nunca|nooit|niemals|inedit\w*|histoires?|stor(?:y|ies|ia|ie)|geschichten?|historias?|verhalen|dessine\w*|drawn|ecrit\w*|written|toutes?|avec|dans|with)$/;
+const FILLER = /^(?:publi\w*|unpubli\w*|print\w*|parue?s?|pubblic\w*|veroffent\w*|unveroffent\w*|erschien\w*|verschen\w*|jamais|never|nunca|nooit|niemals|inedit\w*|histoires?|stor(?:y|ies|ia|ie)|comics?|geschichten?|historias?|verhalen|dessine\w*|drawn|ecrit\w*|written|toutes?|avec|with|from|dans|quelles?|which|what|welche\w*|cuales|quali|show|liste?|tutte|alle|todas)$/;
+/** Ce qui précède un nom de famille seul : « histoires de Barks », « stories by Rosa ». */
+const BY = /^(?:de|d|par|by|von|vom|di|da|del|van|door|por|of|av|af)$/;
+const SHORT_COUNTRY: Record<string, string> = { US: "us", USA: "us", UK: "uk", GB: "uk" };
 
 /**
- * Sans assistant : le numéro, et les noms de personnages, d'auteurs et de pays que la base
- * reconnaît dans la question. S'il reste de quoi raconter une histoire, ces mots se cherchent
+ * Sans assistant : le numéro, les noms de personnages, d'auteurs et de pays que la base
+ * reconnaît, et les années. S'il reste de quoi raconter une histoire, ces mots se cherchent
  * dans les résumés. null si rien n'est reconnu (il reste les mots des titres).
  */
 export async function answerOffline(q: string): Promise<Answer | null> {
   const issues = await issuesIn(q);
   if (issues.length) return { type: "issues", issues, what: q, sure: issues.length === 1, offline: true };
-  const words = q.split(/[^\p{L}\p{N}'’.-]+/u).filter(Boolean).slice(0, 24);
+  const words = q.split(/[^\p{L}\p{N}'’.-]+/u).map((w) => w.replace(/^(?:l|d)['’]|[.'’-]+$/giu, "")).filter(Boolean).slice(0, 24);
+  const plain = words.map((w) => nameKey(w));
   const spans: { at: number; size: number; key: string }[] = [];
   for (let size = Math.min(4, words.length); size >= 1; size--) {
     for (let at = 0; at + size <= words.length; at++) {
       const text = words.slice(at, at + size).join(" ");
-      if (size > 1 || (/^\p{Lu}\p{L}{3,}/u.test(text) && !MONTHS.has(norm(text)))) spans.push({ at, size, key: nameKey(text) });
+      if (size > 1 || (/^\p{Lu}\p{L}{3,}/u.test(text) && !MONTHS.has(plain[at]) && !FILLER.test(plain[at]))) spans.push({ at, size, key: nameKey(text) });
     }
   }
-  if (!spans.length) return null;
+  const printed = PRINTED.test(norm(q));
   const [found, countries] = await Promise.all([
-    rows<Named & { norm: string; kind: "c" | "p" }>(
-      `SELECT norm, kind, code, name, stories FROM name_index WHERE norm IN (${placeholders(spans.length)}) AND stories >= 20 ORDER BY stories DESC`,
-      spans.map((x) => x.key),
-    ),
-    rows<{ code: string; name: string }>("SELECT code, name FROM country_name"),
+    spans.length
+      ? rows<Named & { norm: string; kind: "c" | "p" }>(
+          `SELECT norm, kind, code, name, stories FROM name_index WHERE norm IN (${placeholders(spans.length)}) AND stories >= 20 AND ${REAL} ORDER BY stories DESC`,
+          spans.map((x) => x.key),
+        )
+      : [],
+    printed ? rows<{ code: string; name: string }>("SELECT code, name FROM country_name WHERE lang IN (?, 'en')", dataLanguages().slice(0, 1)) : [],
   ]);
   const taken = new Set<number>();
-  const resolved: Resolved = { filters: { kinds: ["n", "k"], sort: "pubs" }, characters: [], creators: [], unknown: [] };
-  const inside: string[] = [];
+  const places: { at: number; code: string }[] = [];
+  const who: Resolved = { filters: {}, characters: [], creators: [], unknown: [] };
+  const bySurname = new Set<string>();
   for (const { at, size, key } of spans) {
-    const places = Array.from({ length: size }, (_, i) => at + i);
-    if (places.some((i) => taken.has(i))) continue;
+    const cells = Array.from({ length: size }, (_, i) => at + i);
+    if (cells.some((i) => taken.has(i))) continue;
     const country = countries.find((x) => nameKey(x.name) === key);
-    const hit = found.find((x) => x.norm === key);
+    // « Berg », « Ring », « Winter » sont des mots avant d'être des noms de famille.
+    const surname = (x: { kind: string; name: string; stories: number }) => x.kind === "p" && size === 1 && nameKey(x.name) !== key;
+    const hit = found.find((x) => x.norm === key && (!surname(x) || BY.test(plain[at - 1] ?? "") || (at === 0 && x.stories >= 1000)));
     if (!hit && !country) continue;
-    places.forEach((i) => taken.add(i));
+    cells.forEach((i) => taken.add(i));
     if (country) {
-      if (!inside.includes(country.code)) inside.push(country.code);
+      places.push({ at, code: country.code });
       continue;
     }
-    const { code, name, stories } = hit!;
-    if (hit!.kind === "p") resolved.creators.push({ code, name, stories, role: "any" });
-    else resolved.characters.push(...(DUOS[code] ?? [{ code, name, stories }]).filter((c) => !resolved.characters.some((x) => x.code === c.code)));
+    const { code, name, stories, kind } = hit!;
+    if (kind === "p") {
+      if (surname(hit!)) bySurname.add(code);
+      if (!who.creators.some((x) => x.code === code)) who.creators.push({ code, name, stories, role: "any" });
+    } else who.characters.push(...(DUOS[code] ?? [{ code, name, stories }]).filter((c) => !who.characters.some((x) => x.code === c.code)));
   }
-  if (!resolved.characters.length && !resolved.creators.length && !inside.length) return null;
-  const { filters } = resolved;
-  filters.characters = resolved.characters.map((c) => c.code);
-  filters.creators = resolved.creators.map((c) => ({ code: c.code, role: "any" }));
-  if (inside.length) filters[NEVER.test(norm(q)) ? "notPublishedIn" : "publishedIn"] = inside.join(",");
-  const rest = words.filter((w, i) => !taken.has(i) && w.length >= 4 && !FILLER.test(norm(w)));
-  if (rest.length >= 2) {
-    const story = await rememberStory(rest.join(" "), readPlan({ plot: rest }), resolved, null);
-    if (story.sids.length) return { type: "memory", resolved, ...story, offline: true };
+  words.forEach((w, at) => {
+    if (!printed || taken.has(at) || !SHORT_COUNTRY[w]) return;
+    taken.add(at);
+    places.push({ at, code: SHORT_COUNTRY[w] });
+  });
+  // Les pays nommés après « jamais » sont exclus ; s'il n'y en a pas après, il porte sur le précédent
+  // (« nie in Deutschland erschienen », « in Italia mai pubblicate »).
+  const never = plain.findIndex((w) => NEVER.test(w));
+  const after = places.filter((x) => x.at > never);
+  const excluded = never < 0 ? [] : after.length ? after : places.slice(-1);
+  const included = places.filter((x) => !excluded.includes(x));
+  const codes = (list: typeof places) => [...new Set(list.map((x) => x.code))].join(",") || undefined;
+  // « en 1950 », « entre 1950 et 1960 ».
+  const years = words.flatMap((w, i) => (/^(?:19|20)\d\d$/.test(w) ? [taken.add(i) && w] : [])).sort();
+  if (never >= 0 && !places.length) who.unknown.push(words.slice(never).join(" "));
+  const resolve = (creators: Resolved["creators"]): Resolved => ({
+    ...who,
+    creators,
+    filters: {
+      kinds: ["n", "k"],
+      sort: "pubs",
+      characters: who.characters.map((c) => c.code),
+      creators: creators.map((c) => ({ code: c.code, role: "any" })),
+      publishedIn: codes(included),
+      notPublishedIn: codes(excluded),
+      from: years[0],
+      to: years.at(-1),
+    },
+  });
+  const rest = words.filter((w, i) => !taken.has(i) && w.length >= 4 && !FILLER.test(plain[i]));
+  // Tel quel, puis sans les noms de famille seuls si rien ne correspond.
+  for (const creators of [who.creators, who.creators.filter((c) => !bySurname.has(c.code))]) {
+    if (!who.characters.length && !creators.length && !places.length && !years.length) continue;
+    const resolved = resolve(creators);
+    if (rest.length >= 2) {
+      const story = await rememberStory(rest.join(" "), readPlan({ plot: rest, from: years[0], to: years.at(-1) }), resolved, null);
+      if (story.sids.length) return { type: "memory", resolved, ...story, offline: true };
+    }
+    const answer = await searchAnswer(resolved);
+    if (answer.type === "stories" && answer.total) return { ...answer, offline: true };
+    if (!bySurname.size) return null;
   }
-  return { ...(await searchAnswer(resolved)), offline: true };
+  return null;
 }
 
 /** Les fiches dont la question est le nom, le surnom ou le nom de famille (« Picsou », « Barks »). */

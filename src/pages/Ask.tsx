@@ -19,29 +19,28 @@ import { Cover } from "../components/ui/Media";
 import { Empty, Spinner } from "../components/ui/States";
 import { answerOffline, answerQuestion, namedExactly, searchParams, sqlHints, type Answer, type Resolved, type Stage } from "../data/ask";
 import { askSql } from "../data/askSql";
-import { omniSearch } from "../data/omni";
+import { publicationsByName, series } from "../data/omni";
 import { searchStories, hasCriteria, type SearchFilters } from "../data/search";
 import { storyCards, storyDetail } from "../data/stories";
 import { characterNames } from "../data/names";
 import { formatDate, formatNumber } from "../lib/format";
 import { countryName, countryNames, kindLabel } from "../lib/inducks";
-import { nameKey, norm } from "../lib/text";
+import { nameKey } from "../lib/text";
 import { routes } from "../lib/routes";
 
 /** Correspondance directe avec un nom ou un numéro : montrée tout de suite, sans assistant. */
 async function direct(q: string) {
   // Une phrase entière n'est le nom de personne.
-  if (q.split(/\s+/).length > 5) return [];
-  const [d, names] = await Promise.all([omniSearch(q), namedExactly(q)]);
-  const nq = norm(q);
+  // Un numéro s'ouvre tout seul (answerQuestion) : rien à proposer de plus.
+  if (q.split(/\s+/).length > 5 || /\d$/.test(q)) return [];
+  const [names, publications, collections] = await Promise.all([namedExactly(q), publicationsByName(q, 1), series(q)]);
+  const key = nameKey(q);
   const out: { to: string; label: string; kind: string }[] = [];
   const local = await characterNames(names.characters.map((c) => c.code));
   for (const c of names.characters) out.push({ to: routes.character(c.code), label: local.get(c.code) ?? c.name, kind: "characters" });
   for (const p of names.people) out.push({ to: routes.creator(p.code), label: p.name, kind: "people" });
-  for (const p of d.publications) if (norm(p.title) === nq) out.push({ to: routes.publication(p.code), label: p.title, kind: "publications" });
-  for (const s of d.series) if (norm(s.name) === nq) out.push({ to: routes.subseries(s.code), label: s.name, kind: "series" });
-  const [issue] = d.issues;
-  if (issue && nameKey(`${issue.publicationTitle} ${issue.number}`) === nameKey(q)) out.unshift({ to: routes.issue(issue.issuecode, issue.publicationcode), label: `${issue.publicationTitle} ${issue.number}`, kind: "issues" });
+  for (const p of publications) if (nameKey(p.title) === key) out.push({ to: routes.publication(p.code), label: p.title, kind: "publications" });
+  for (const s of collections) if (nameKey(s.name) === key) out.push({ to: routes.subseries(s.code), label: s.name, kind: "series" });
   return out.slice(0, 4);
 }
 
@@ -293,7 +292,8 @@ export default function Ask() {
       }
     },
     enabled: !!q,
-    staleTime: Infinity,
+    // Une réponse de secours se redemande au prochain passage : l'assistant est peut-être revenu.
+    staleTime: (query) => (query.state.data?.offline ? 0 : Infinity),
     retry: false,
   });
   const [stage, setStage] = useState<Stage>("reading");

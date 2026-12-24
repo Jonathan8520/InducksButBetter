@@ -136,7 +136,7 @@ const pt: DeepPartialStrings<typeof fr> & Record<string, unknown> = {
     counting: "Contando…",
     understood: "Entendi:",
     edit: "Mudar os critérios",
-    unknown: "Sem resultados na base de dados para: {{names}}. A resposta não leva isso em conta.",
+    unknown: "Não reconhecido ou não considerado: {{names}}.",
     found: "Provavelmente é esta",
     maybe: "A mais próxima da sua descrição",
     others: "Outras pistas",

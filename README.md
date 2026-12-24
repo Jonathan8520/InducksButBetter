@@ -113,7 +113,7 @@ Ce que la recherche ne sait pas suivre (nom inconnu, magazine, pays en trop) est
 jamais oublié en silence. Quand un modèle tarde, le suivant part aussi et la première réponse
 lisible gagne ; une réponse coupée n'est ni rendue ni gardée en cache ; sans aucun modèle, le site reconnaît encore les noms et les numéros de la question.
 
-**Mesurer avant de changer** : `scripts/ask_bench.ts` pose 54 questions dont la réponse est connue, avec les
+**Mesurer avant de changer** : `scripts/ask_bench.ts` pose 68 questions dont la réponse est connue, avec les
 vraies fonctions du site et le vrai service.
 
 ```bash
@@ -121,8 +121,11 @@ IBB_DB=data/inducks.sqlite pnpm exec vitest run --config scripts/ask_bench.confi
 ASK_MODEL=plan:@cf/zai-org/glm-4.7-flash IBB_DB=… pnpm exec vitest run --config scripts/ask_bench.config.ts
 ```
 
-Relevé du 24 décembre 2026 : 23 sur 24 pour les questions qui ont servi au réglage (l'ancien assistant SQL en
-réussissait 9, avec un corrigé un peu différent), 17 sur 22 pour celles qui n'y ont pas servi. Cloudflare retire
+Relevé du 24 décembre 2026 : 27 sur 30 pour les questions qui ont servi au réglage, 22 sur 24 pour celles du
+contrôle (relues en cours de route, donc plus tout à fait neutres), et 12 sur 14 pour des questions neuves posées une
+seule fois. Une question jamais posée prend 2,8 s en temps médian. L'ancien assistant, qui écrivait tout en SQL,
+réussissait 9 des 24 premières questions, avec un corrigé un peu différent. Le point faible reste l'histoire racontée de
+mémoire, quand son résumé est très court. Cloudflare retire
 des modèles plusieurs fois par an : si l'assistant ne répond plus, vérifier d'abord la liste de
 `functions/api/ask.ts`.
 

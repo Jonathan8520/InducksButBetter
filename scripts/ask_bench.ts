@@ -1,5 +1,5 @@
 /**
- * Banc d'essai de l'assistant (cf. ask_bench.config.ts) : 54 questions dont la bonne réponse
+ * Banc d'essai de l'assistant (cf. ask_bench.config.ts) : 68 questions dont la bonne réponse
  * est connue. « réglage » a servi à écrire les consignes ; « contrôle » n'y a pas servi, et
  * c'est son résultat qui compte. Une question est réussie quand :
  *   - liste     : au moins 90 % des histoires rendues sont justes, et il n'en manque pas ;
@@ -104,6 +104,24 @@ const CONTROL: Case[] = [
   { q: "quali personaggi compaiono di più nelle storie di Romano Scarpa?", stats: "SELECT c.name FROM person_top t JOIN character c ON c.code = t.other WHERE t.code='RSc' AND t.kind='character' AND t.rank=1" },
 ];
 
+/** Écrites après les dernières corrections, et posées une seule fois avant d'être publiées ici. */
+const FRESH: Case[] = [
+  { q: "les histoires de Marco Rota avec Picsou jamais parues en France", where: `${STORIES} AND x.sid IN (${by("MRt")}) AND x.sid IN (${cast("US")}) AND x.sid NOT IN (${inCountry("fr")})` },
+  { q: "storie disegnate da Massimo De Vita con Topolino negli anni 80", where: `${STORIES} AND x.sid IN (${by("MDV", "ai")}) AND x.sid IN (${cast("MM")}) AND x.date>='1980' AND x.date<'1990'` },
+  { q: "couvertures dessinées par Don Rosa", where: `x.kind='c' AND x.sid IN (${by("DR", "ai")})` },
+  { q: "les histoires les plus publiées avec Tic et Tac", where: `${STORIES} AND x.sid IN (${cast("Chip")}) AND x.sid IN (${cast("Dale")})`, top: "x.pubs DESC, x.sid LIMIT 10" },
+  { q: "Daniel Branca stories longer than 20 pages", where: `${STORIES} AND x.sid IN (${by("DBr")}) AND x.pages>=20` },
+  { q: "Picsou cherche le trésor de ses ancêtres dans un vieux château hanté en Écosse", story: ["W OS  189-02"] },
+  { q: "Donald makes rain for the farmers and causes an ice storm", story: ["W WDC 156-01"] },
+  { q: "Donald cherche un timbre très rare en Guyane britannique", story: ["W OS  422-02"] },
+  { q: "Scrooge looks for the crown of Genghis Khan and meets the abominable snowman", story: ["W US   14-02"] },
+  { q: "Donald und die Neffen geraten im Urlaub in einen Waldbrand", story: ["W VP    1-01"] },
+  { q: "Almanacco Topolino 150", issue: "it/AT  150" },
+  { q: "wer hat die meisten Geschichten mit Daniel Düsentrieb geschrieben?", stats: "Larry Knighton" },
+  { q: "combien de couvertures Don Rosa a-t-il dessinées ?", stats: "SELECT COUNT(*) FROM person_story WHERE code='DR' AND kind='c' AND roles LIKE '%a%'" },
+  { q: "quel pays a le plus de publications différentes ?", stats: "SELECT publications FROM country ORDER BY publications DESC LIMIT 1" },
+];
+
 const { sqlHints } = await import("../src/data/ask");
 
 async function grade(c: Case): Promise<{ ok: boolean; note: string }> {
@@ -143,7 +161,7 @@ async function grade(c: Case): Promise<{ ok: boolean; note: string }> {
   return { ok: precision >= 0.9 && recall >= 0.9, note: `justes ${Math.round(100 * precision)} %, trouvées ${Math.round(100 * recall)} % de ${gold.length}` };
 }
 
-for (const [name, cases] of [["réglage", TUNING], ["contrôle", CONTROL]] as const) {
+for (const [name, cases] of [["réglage", TUNING], ["contrôle", CONTROL], ["neuves", FRESH]] as const) {
   test(name, async () => {
     const lines: string[] = [];
     let ok = 0;
