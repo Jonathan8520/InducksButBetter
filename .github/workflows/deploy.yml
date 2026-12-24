@@ -7,8 +7,9 @@ name: Build & deploy
 #
 # Garde-fous :
 #   - une base qui échoue aux contrôles (scripts/check_db.py) n'est jamais publiée ;
-#   - si inducks.org ne répond pas, la dernière base valide (cache) est republiée telle
-#     quelle : le site ne tombe jamais à cause d'une panne en amont ;
+#   - si inducks.org ne répond pas, la base est refaite avec le dernier export gardé, et à
+#     défaut la dernière base valide est republiée telle quelle : le site ne tombe jamais à
+#     cause d'une panne en amont ;
 #   - GitHub désactive les tâches planifiées d'un dépôt sans activité depuis 60 jours ; la
 #     dernière étape réactive ce workflow à chaque exécution.
 
@@ -107,17 +108,46 @@ jobs:
             echo "hit=false" >> "$GITHUB_OUTPUT"
           fi
 
+      # L'export brut est gardé lui aussi : changer le script de construction ne le retélécharge
+      # pas, et si inducks.org ne répond pas, la base se refait avec le dernier export connu.
+      - name: Export en cache
+        id: export
+        if: steps.fresh.outputs.hit != 'true' || inputs.rebuild
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            data/isv.tgz
+            data/headers.txt
+          key: isv-${{ steps.day.outputs.day }}
+          restore-keys: |
+            isv-${{ steps.day.outputs.day }}-
+            isv-
+
       - name: Télécharger l'export Inducks
         id: isv
         if: steps.fresh.outputs.hit != 'true' || inputs.rebuild
         continue-on-error: true
         run: |
           mkdir -p data/isv
-          curl --fail --silent --show-error --location --retry 4 --retry-delay 20 \
-            --user-agent "InducksButBetter-builder (+https://github.com/${{ github.repository }})" \
-            --dump-header data/headers.txt --output data/isv.tgz "$ISV_URL"
+          MATCHED="${{ steps.export.outputs.cache-matched-key }}"
+          TODAY="isv-${{ steps.day.outputs.day }}"
+          if [ "${{ github.event_name }}" = "push" ] && [ -f data/isv.tgz ] && [ "${MATCHED#"$TODAY"}" != "$MATCHED" ]; then
+            echo "Export du jour déjà téléchargé ($MATCHED)"
+          # inducks.org refuse parfois plusieurs connexions de suite : essais courts et nombreux.
           # Anubis peut répondre 200 avec une page HTML : on vérifie que c'est bien une archive.
-          gzip -t data/isv.tgz
+          elif curl --fail --silent --show-error --location --connect-timeout 25 --max-time 900 \
+              --retry 12 --retry-delay 20 --retry-all-errors \
+              --user-agent "InducksButBetter-builder (+https://github.com/${{ github.repository }})" \
+              --dump-header data/headers.new --output data/isv.new "$ISV_URL" && gzip -t data/isv.new; then
+            mv data/isv.new data/isv.tgz
+            mv data/headers.new data/headers.txt
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          elif [ -f data/isv.tgz ]; then
+            rm -f data/isv.new data/headers.new
+            echo "::warning::inducks.org injoignable : la base est refaite avec un export précédent ($MATCHED)."
+          else
+            exit 1
+          fi
           tar -xzf data/isv.tgz -C data/isv --strip-components=1
           COUNT=$(ls data/isv/*.isv | wc -l)
           echo "$COUNT fichiers ISV, $(du -sh data/isv | cut -f1)"
@@ -125,6 +155,15 @@ jobs:
           DUMP=$(grep -i '^last-modified:' data/headers.txt | tail -1 | cut -d' ' -f2- | tr -d '\r')
           DUMP=$(date -u -d "$DUMP" +%Y-%m-%d 2>/dev/null || date -u +%Y-%m-%d)
           echo "dump=$DUMP" >> "$GITHUB_OUTPUT"
+
+      - name: Garder l'export
+        if: steps.isv.outputs.new == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            data/isv.tgz
+            data/headers.txt
+          key: isv-${{ steps.day.outputs.day }}-${{ github.run_id }}
 
       - name: Construire la base
         id: build
