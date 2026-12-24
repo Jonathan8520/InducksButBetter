@@ -9,7 +9,7 @@
 import { placeholders, rows } from "../db/client";
 import { ask, extractJson } from "../lib/ai";
 import { ftsTrigram, ftsWords, nameKey, norm } from "../lib/text";
-import { issues as issuesIn, issuesByName, issuesOf, issueYear, publicationsByName, type IssueHit, type PublicationHit } from "./omni";
+import { exactStoryCode, issues as issuesIn, issuesByName, issuesOf, issueYear, publicationsByName, type IssueHit, type PublicationHit } from "./omni";
 import { closestInQuestion, plotWords, readPlan, stem, type Plan } from "../lib/plan";
 import { countryName } from "../lib/inducks";
 import { hasCriteria, keepMatching, searchStories, type SearchFilters } from "./search";
@@ -20,6 +20,8 @@ interface Named {
   code: string;
   name: string;
   stories: number;
+  /** Le nom tel que la question l'écrit (« Miss Tick » pour Magica De Spell). */
+  asked?: string;
 }
 
 const ARTICLES = /^(?:le|la|les|l'|the|der|die|das|il|lo|gli|el|los|las|o|os|de|het|den|oncle|uncle|onkel|zio|tio|oom)\s+/i;
@@ -93,6 +95,8 @@ export interface Resolved {
   creators: (Named & { role: "any" | "write" | "draw" })[];
   /** Noms de la question que la base ne connaît pas : dits au visiteur, jamais ignorés en silence. */
   unknown: string[];
+  /** Aucun critère ne vient de la question (« bonjour ») : toute la base n'est pas une réponse. */
+  empty?: boolean;
 }
 
 export async function resolvePlan(plan: Plan, q: string): Promise<Resolved> {
@@ -128,10 +132,10 @@ export async function resolvePlan(plan: Plan, q: string): Promise<Resolved> {
     ...asked.filter((code) => !known(code)).map((code) => countryName(code)),
     ...plan.dropped,
   ];
-  const characters = chars.flatMap((c) => (c ? (DUOS[c.code] ?? [c]) : [])).filter((c, i, all) => all.findIndex((x) => x.code === c.code) === i);
+  const characters = chars.flatMap((c, i) => (c ? (DUOS[c.code] ?? [c]).map((x) => ({ ...x, asked: named.characters[i] })) : [])).filter((c, i, all) => all.findIndex((x) => x.code === c.code) === i);
   const creators = people
-    .map((p, i) => (p ? { ...p, role: named.creators[i].role } : null))
-    .filter((p): p is Named & { role: "any" | "write" | "draw" } => !!p);
+    .map((p, i) => (p ? { ...p, role: named.creators[i].role, asked: named.creators[i].name } : null))
+    .filter((p) => p !== null);
   const filters: SearchFilters = {
     q: plan.title ?? undefined,
     // Sans précision, des histoires : les couvertures et illustrations les noieraient. La
@@ -148,12 +152,15 @@ export async function resolvePlan(plan: Plan, q: string): Promise<Resolved> {
     // Sans ordre demandé, les plus publiées d'abord : ce sont celles que l'on cherche.
     sort: plan.sort ?? "pubs",
   };
-  return { filters, characters, creators, unknown };
+  const nothing = !characters.length && !creators.length && !filters.q && !plan.from && !plan.to && !filters.publishedIn && !filters.notPublishedIn && !plan.pagesMin && !plan.pagesMax;
+  return { filters, characters, creators, unknown, empty: nothing && (unknown.length > 0 || (!plan.types.length && !plan.sort)) };
 }
 
 /** Codes déjà reconnus, donnés à l'assistant quand il doit écrire une requête. */
-export const sqlHints = (who: Resolved): string =>
-  [...who.characters.map((c) => `${c.name} = character ${c.code}`), ...who.creators.map((c) => `${c.name} = person ${c.code}`)].join("; ");
+export const sqlHints = (who: Resolved): string => {
+  const line = (kind: string) => (c: Named) => `"${c.asked ?? c.name}"${c.asked && nameKey(c.asked) !== nameKey(c.name) ? ` (${c.name})` : ""} = ${kind} code '${c.code}'`;
+  return [...who.characters.map(line("character")), ...who.creators.map(line("person"))].join("; ");
+};
 
 /** Les mêmes critères, en adresse de la page Recherche (cf. readFilters dans pages/Search). */
 export function searchParams(f: SearchFilters): Record<string, string | undefined> {
@@ -206,8 +213,8 @@ async function recallTitles(q: string, signal?: AbortSignal): Promise<string[]> 
   }
 }
 
-export async function rememberStory(q: string, plan: Plan, who: Resolved, titles: Promise<string[]>, signal?: AbortSignal): Promise<Remembered> {
-  const [extra, guesses] = await Promise.all([extraCast(q, who.characters), titles]);
+export async function rememberStory(q: string, plan: Plan, who: Resolved, titles: Promise<string[]> | null, signal?: AbortSignal): Promise<Remembered> {
+  const [extra, guesses] = await Promise.all([extraCast(q, who.characters), titles ?? []]);
   const chars = [...who.characters, ...extra];
   const words = plotWords(plan, q, chars.map((c) => c.name));
   const byRank = (table: "fts_desc" | "fts_story", match: string, limit: number) =>
@@ -256,7 +263,8 @@ export async function rememberStory(q: string, plan: Plan, who: Resolved, titles
     })
     .sort((a, b) => b.s - a.s)
     .map((x) => x.r);
-  const best = await pickBest(q, ranked.slice(0, SHORTLIST), signal);
+  // Sans assistant (titles = null), l'ordre calculé ici suffit.
+  const best = titles ? await pickBest(q, ranked.slice(0, SHORTLIST), signal) : [];
   const sids = ranked.slice(0, 30).map((r) => r.sid);
   return { sids: [...best, ...sids.filter((sid) => !best.includes(sid))], best: best.length };
 }
@@ -305,6 +313,8 @@ async function pickBest(q: string, list: Memory[], signal?: AbortSignal): Promis
 export type Answer = (
   | { type: "stories"; filters: SearchFilters; resolved: Resolved; sids: number[]; total: number; capped: boolean }
   | { type: "memory"; resolved: Resolved; sids: number[]; best: number }
+  /** Un code d'histoire (« W OS 386-02 »). */
+  | { type: "story"; storycode: string }
   /** `sure` : un seul numéro possible, autant l'ouvrir. `of` : la publication, demandée sans numéro. */
   | { type: "issues"; issues: IssueHit[]; what: string; sure: boolean; of?: PublicationHit }
   | { type: "stats"; resolved: Resolved }
@@ -327,6 +337,13 @@ export async function makePlan(q: string, signal?: AbortSignal): Promise<Plan> {
 export type Stage = "reading" | "searching";
 
 export async function answerQuestion(q: string, signal?: AbortSignal, onStage?: (stage: Stage) => void): Promise<Answer> {
+  // Un code d'histoire, un titre de magazine et un numéro : lus sans assistant.
+  if (/\d/.test(q) && q.split(/\s+/).length <= 7) {
+    const storycode = await exactStoryCode(q);
+    if (storycode) return { type: "story", storycode };
+    const exact = (await issuesIn(q)).filter((i) => nameKey(`${i.publicationTitle} ${i.number}`) === nameKey(q));
+    if (exact.length) return { type: "issues", issues: exact, what: q, sure: exact.length === 1 };
+  }
   // Une longue phrase est sans doute un souvenir : les titres se demandent en même temps que les
   // critères, pour ne pas attendre deux fois.
   const early = q.split(/\s+/).length >= 7 ? recallTitles(q, signal) : null;
@@ -355,9 +372,15 @@ export async function answerQuestion(q: string, signal?: AbortSignal, onStage?: 
   return searchAnswer(resolved);
 }
 
+/** « Jamais publié en France », « unpublished in Italy »… */
+const NEVER = /\b(?:jamais|inedit\w*|never|unpublished|nie|niemals|unveroffentlicht\w*|mai pubblicat\w*|nunca|nooit|ongepubliceerd\w*)\b/;
+/** Mots qui tournent autour d'une question sans rien raconter. */
+const FILLER = /^(?:publi\w*|unpubli\w*|pubblic\w*|veroffent\w*|erschien\w*|verschen\w*|jamais|never|nunca|nooit|niemals|inedit\w*|histoires?|stor(?:y|ies|ia|ie)|geschichten?|historias?|verhalen|dessine\w*|drawn|ecrit\w*|written|toutes?|avec|dans|with)$/;
+
 /**
- * Sans assistant : le numéro, et les noms de personnages et d'auteurs que la base reconnaît dans
- * la question. null si rien n'est reconnu (il reste les mots des titres).
+ * Sans assistant : le numéro, et les noms de personnages, d'auteurs et de pays que la base
+ * reconnaît dans la question. S'il reste de quoi raconter une histoire, ces mots se cherchent
+ * dans les résumés. null si rien n'est reconnu (il reste les mots des titres).
  */
 export async function answerOffline(q: string): Promise<Answer | null> {
   const issues = await issuesIn(q);
@@ -371,32 +394,58 @@ export async function answerOffline(q: string): Promise<Answer | null> {
     }
   }
   if (!spans.length) return null;
-  const found = await rows<Named & { norm: string; kind: "c" | "p" }>(
-    `SELECT norm, kind, code, name, stories FROM name_index WHERE norm IN (${placeholders(spans.length)}) AND stories >= 20 ORDER BY stories DESC`,
-    spans.map((x) => x.key),
-  );
+  const [found, countries] = await Promise.all([
+    rows<Named & { norm: string; kind: "c" | "p" }>(
+      `SELECT norm, kind, code, name, stories FROM name_index WHERE norm IN (${placeholders(spans.length)}) AND stories >= 20 ORDER BY stories DESC`,
+      spans.map((x) => x.key),
+    ),
+    rows<{ code: string; name: string }>("SELECT code, name FROM country_name"),
+  ]);
   const taken = new Set<number>();
   const resolved: Resolved = { filters: { kinds: ["n", "k"], sort: "pubs" }, characters: [], creators: [], unknown: [] };
+  const inside: string[] = [];
   for (const { at, size, key } of spans) {
-    const hit = found.find((x) => x.norm === key);
     const places = Array.from({ length: size }, (_, i) => at + i);
-    if (!hit || places.some((i) => taken.has(i))) continue;
+    if (places.some((i) => taken.has(i))) continue;
+    const country = countries.find((x) => nameKey(x.name) === key);
+    const hit = found.find((x) => x.norm === key);
+    if (!hit && !country) continue;
     places.forEach((i) => taken.add(i));
-    const { code, name, stories } = hit;
-    if (hit.kind === "p") resolved.creators.push({ code, name, stories, role: "any" });
+    if (country) {
+      if (!inside.includes(country.code)) inside.push(country.code);
+      continue;
+    }
+    const { code, name, stories } = hit!;
+    if (hit!.kind === "p") resolved.creators.push({ code, name, stories, role: "any" });
     else resolved.characters.push(...(DUOS[code] ?? [{ code, name, stories }]).filter((c) => !resolved.characters.some((x) => x.code === c.code)));
   }
-  if (!resolved.characters.length && !resolved.creators.length) return null;
-  resolved.filters.characters = resolved.characters.map((c) => c.code);
-  resolved.filters.creators = resolved.creators.map((c) => ({ code: c.code, role: "any" }));
+  if (!resolved.characters.length && !resolved.creators.length && !inside.length) return null;
+  const { filters } = resolved;
+  filters.characters = resolved.characters.map((c) => c.code);
+  filters.creators = resolved.creators.map((c) => ({ code: c.code, role: "any" }));
+  if (inside.length) filters[NEVER.test(norm(q)) ? "notPublishedIn" : "publishedIn"] = inside.join(",");
+  const rest = words.filter((w, i) => !taken.has(i) && w.length >= 4 && !FILLER.test(norm(w)));
+  if (rest.length >= 2) {
+    const story = await rememberStory(rest.join(" "), readPlan({ plot: rest }), resolved, null);
+    if (story.sids.length) return { type: "memory", resolved, ...story, offline: true };
+  }
   return { ...(await searchAnswer(resolved)), offline: true };
 }
 
+/** Les fiches dont la question est le nom, le surnom ou le nom de famille (« Picsou », « Barks »). */
+export async function namedExactly(q: string): Promise<{ characters: Named[]; people: Named[] }> {
+  const [character, person] = await Promise.all([bestExact("character", q), bestExact("person", q)]);
+  // Un homonyme de trois histoires n'a rien à faire à côté d'Oncle Picsou.
+  const most = Math.max(character?.stories ?? 0, person?.stories ?? 0);
+  const keep = (x: Named | null) => (x && x.stories > 0 && x.stories * 20 >= most ? [x] : []);
+  return { characters: keep(character).flatMap((c) => DUOS[c.code] ?? [c]), people: keep(person) };
+}
+const bestExact = async (table: "person" | "character", q: string) => (await exactName(table, q)) ?? (table === "character" ? exactName(table, withoutAnd(q)) : null);
+
 async function searchAnswer(resolved: Resolved): Promise<Answer> {
   let filters = resolved.filters;
-  // Rien de reconnu dans la question : toute la base n'est pas une réponse. Restent ses mots.
-  const { q, from, to, publishedIn, notPublishedIn, pagesMin, pagesMax } = filters;
-  if (resolved.unknown.length && !resolved.characters.length && !resolved.creators.length && !(q || from || to || publishedIn || notPublishedIn || pagesMin || pagesMax)) filters = {};
+  // Restent alors les mots de la question, cherchés dans les titres (pages/Ask.tsx).
+  if (resolved.empty) filters = {};
   if (!hasCriteria(filters)) return { type: "stories", filters, resolved, sids: [], total: 0, capped: false };
   let page = await searchStories(filters, 0, ANSWER_SIZE);
   // Un titre cité de mémoire est rarement exact : sans résultat, on le cherche aussi dans les résumés.

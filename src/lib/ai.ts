@@ -8,10 +8,10 @@
  * envoyée qu'au fournisseur choisi.
  */
 import { buildMessages, MAX_TOKENS, type AskRequest, type AskTask, type ChatMessage } from "../../functions/_lib/askPrompt";
-import { extractJson, extractSql, isReadOnly } from "../../functions/_lib/answer";
+import { extractJson, extractSql, isReadOnly, repairSql } from "../../functions/_lib/answer";
 import { settings, type AiProvider } from "./store";
 
-export { extractJson, extractSql, isReadOnly };
+export { extractJson, extractSql, isReadOnly, repairSql };
 
 interface ProviderDef {
   url: string;

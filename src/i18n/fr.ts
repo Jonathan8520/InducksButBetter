@@ -12,6 +12,7 @@ const fr = {
     universes: "Univers",
     series: "Séries",
     collection: "Ma collection",
+    collectionShort: "Collection",
     lab: "Labo SQL",
     settings: "Réglages",
     about: "À propos",
@@ -144,6 +145,7 @@ const fr = {
     checkSql: "Calculé par l'assistant à partir de la base. En cas de doute, la requête est lisible :",
     openLab: "voir la requête",
     offline: "L'assistant ne répond pas pour le moment. Voici ce que donnent les mots de votre question.",
+    columns: { name: "Nom", title: "Titre", date: "Date", year: "Année", total: "Total", printings: "Parutions", countries: "Pays", pages: "Pages" },
   },
   where: {
     title: "Où la lire, {{country}}",
@@ -157,7 +159,7 @@ const fr = {
     title: "Duckdle, quatre petits jeux par jour",
     text: "Trouver l'intrus, ranger les planches par date, deviner le titre : avec de vraies planches de cette base.",
     go: "Jouer",
-    creator: "Saurez-vous reconnaître son trait ?",
+    creator: "Reconnaître un dessinateur, sur Duckdle",
   },
   search: {
     title: "Recherche détaillée",
@@ -532,7 +534,7 @@ const fr = {
     theme: { system: "Système", light: "Clair", dark: "Sombre" },
     themeButton: "Thème : {{theme}}",
     ai: "Assistant",
-    aiLead: "Par défaut, l'assistant du Labo SQL utilise un modèle hébergé sans clé. Vous pouvez brancher votre propre clé : elle reste dans ce navigateur et n'est envoyée qu'au fournisseur choisi.",
+    aiLead: "L'assistant lit les questions de la barre de recherche et du Labo SQL. Par défaut, elles partent vers un modèle hébergé par ce site (Cloudflare), puis vers un service public (Pollinations) s'il ne répond pas. Vous pouvez brancher votre propre clé : elle reste dans ce navigateur et n'est envoyée qu'au fournisseur choisi.",
     aiProvider: "Fournisseur",
     aiAuto: "Automatique, sans clé",
     providers: { groq: "Groq", openrouter: "OpenRouter", mistral: "Mistral", gemini: "Google Gemini" },

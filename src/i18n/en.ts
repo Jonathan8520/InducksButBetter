@@ -16,6 +16,7 @@ const en: DeepPartialStrings<typeof fr> & Record<string, unknown> = {
     universes: "Universes",
     series: "Series",
     collection: "My collection",
+    collectionShort: "Collection",
     lab: "SQL lab",
     settings: "Settings",
     about: "About",
@@ -148,6 +149,7 @@ const en: DeepPartialStrings<typeof fr> & Record<string, unknown> = {
     checkSql: "Worked out by the assistant from the database. If in doubt, you can read the query:",
     openLab: "see the query",
     offline: "The assistant is not answering right now. Here is what the words of your question give.",
+    columns: { name: "Name", title: "Title", date: "Date", year: "Year", total: "Total", printings: "Printings", countries: "Countries", pages: "Pages" },
   },
   where: {
     title: "Where to read it, {{country}}",
@@ -161,7 +163,7 @@ const en: DeepPartialStrings<typeof fr> & Record<string, unknown> = {
     title: "Duckdle, four little games a day",
     text: "Spot the odd one out, put pages in order, guess the title: with real pages from this database.",
     go: "Play",
-    creator: "Could you spot their style?",
+    creator: "Spot the artist, on Duckdle",
   },
   search: {
     title: "Detailed search",
@@ -536,7 +538,7 @@ const en: DeepPartialStrings<typeof fr> & Record<string, unknown> = {
     theme: { system: "System", light: "Light", dark: "Dark" },
     themeButton: "Theme: {{theme}}",
     ai: "Assistant",
-    aiLead: "By default, the SQL lab assistant uses a hosted model with no key. You can plug in your own key: it stays in this browser and is only sent to the provider you pick.",
+    aiLead: "The assistant reads the questions typed in the search bar and the SQL lab. By default they go to a model hosted by this site (Cloudflare), then to a public service (Pollinations) if it doesn't answer. You can plug in your own key: it stays in this browser and is only sent to the provider you pick.",
     aiProvider: "Provider",
     aiAuto: "Automatic, no key",
     providers: { groq: "Groq", openrouter: "OpenRouter", mistral: "Mistral", gemini: "Google Gemini" },

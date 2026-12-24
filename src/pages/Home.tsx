@@ -252,7 +252,7 @@ function Latest() {
 }
 
 function Anniversary() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [years, setYears] = useState<"25" | "50" | "75">("75");
   // Section du bas de page : interrogée seulement quand on s'en approche.
   const [ref, inView] = useInView<HTMLDivElement>();
@@ -262,7 +262,7 @@ function Anniversary() {
     staleTime: Infinity,
     enabled: inView,
   });
-  const month = new Intl.DateTimeFormat(undefined, { month: "long" }).format(new Date());
+  const month = new Intl.DateTimeFormat(i18n.resolvedLanguage, { month: "long" }).format(new Date());
   return (
     <Section
       id="anniversary"

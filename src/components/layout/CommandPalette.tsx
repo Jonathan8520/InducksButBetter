@@ -270,6 +270,9 @@ export function CommandPalette() {
           </button>
         )}
         <kbd className="palette__esc">Esc</kbd>
+        <button className="palette__close" onClick={() => ui.set({ palette: false })}>
+          {t("common.close")}
+        </button>
       </div>
       <div className="palette__list" id="palette-list" role="listbox" ref={listRef}>
         {!debounced && !items.length && (

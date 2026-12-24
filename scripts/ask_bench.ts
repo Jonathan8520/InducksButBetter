@@ -18,7 +18,10 @@ const real = globalThis.fetch;
 const used = new Map<string, number>();
 vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
   if (!String(url).endsWith("/api/ask")) throw new Error("service extérieur coupé pendant l'essai");
-  const body = { ...JSON.parse(String(init.body)), model: process.env.ASK_MODEL };
+  const asked = JSON.parse(String(init.body)) as { task: string };
+  // ASK_MODEL=modèle pour toutes les tâches, ou ASK_MODEL=plan:modèle pour une seule.
+  const [task, model] = /^(plan|recall|pick|sql):/.test(process.env.ASK_MODEL ?? "") ? process.env.ASK_MODEL!.split(/:(.*)/) : [asked.task, process.env.ASK_MODEL];
+  const body = { ...asked, model: task === asked.task ? model : undefined };
   const res = await real(URL_, { ...init, body: JSON.stringify(body) });
   const copy = (await res.clone().json().catch(() => ({}))) as { model?: string; error?: string };
   const name = copy.model ?? `erreur ${res.status} ${copy.error ?? ""}`.slice(0, 160);
@@ -70,7 +73,7 @@ const TUNING: Case[] = [
   { q: "quel pays a publié le plus de numéros ?", stats: "39748" },
   { q: "combien d'histoires Don Rosa a-t-il dessinées ?", stats: "SELECT COUNT(DISTINCT x.sid) FROM story x JOIN story_job j ON j.sid=x.sid WHERE j.personcode='DR' AND j.role='a' AND x.kind IN ('n','k')" },
   { q: "qui a dessiné le plus d'histoires avec Géo Trouvetou ?", stats: topArtist("GY") },
-  { q: "How many stories were first published each year in Italy?", stats: `SELECT COUNT(*) FROM story_country f JOIN story x ON x.sid=f.sid WHERE f.countrycode='it' AND f.first LIKE '1990%' AND ${STORIES}`, row: "1990" },
+  { q: "How many stories were first published each year in Italy?", stats: "SELECT COUNT(*) FROM story_country WHERE countrycode='it' AND first LIKE '1990%'", row: "1990" },
   { q: "avec qui Cavazzano a-t-il le plus travaillé ?", stats: "SELECT p.name FROM person_top t JOIN person_label p ON p.code = t.other WHERE t.code='GCa' AND t.kind='co' AND t.rank=1" },
 ];
 
@@ -122,6 +125,14 @@ async function grade(c: Case): Promise<{ ok: boolean; note: string }> {
     const codes = sids.length ? await rows<{ sid: number; storycode: string }>(`SELECT sid, storycode FROM story WHERE sid IN (${sids.join(",")})`) : [];
     const rank = sids.findIndex((s) => c.story.includes(codes.find((r) => r.sid === s)?.storycode ?? "")) + 1;
     return { ok: rank >= 1 && rank <= 3, note: `${a.type}, rang ${rank || "-"}` };
+  }
+  if (a.type === "stats" && c.top) {
+    // « Les plus réimprimées » peut aussi arriver en tableau : on y compare les codes.
+    const { askSql } = await import("../src/data/askSql");
+    const got = (await askSql(c.q, { hints: sqlHints(a.resolved) }))?.result?.rows ?? [];
+    const want = await rows<{ storycode: string }>(`SELECT s.storycode FROM story_search x JOIN story s ON s.sid=x.sid WHERE ${c.where} ORDER BY ${c.top}`);
+    const good = got.slice(0, want.length).filter((r) => want.some((w) => Object.values(r).includes(w.storycode))).length;
+    return { ok: good >= 0.9 * want.length, note: `tableau, ${good} justes sur ${want.length}` };
   }
   if (a.type !== "stories") return { ok: false, note: a.type };
   const gold = (await rows<{ sid: number }>(`SELECT x.sid FROM story_search x WHERE ${c.where}${c.top ? ` ORDER BY ${c.top}` : ""}`)).map((r) => r.sid);

@@ -110,15 +110,15 @@ langues, en une lecture) et `story_memory` (de quoi départager des candidates, 
 une histoire racontée de mémoire reste la recherche la plus lourde : une centaine de tranches, 12 Mo environ.
 
 Ce que la recherche ne sait pas suivre (nom inconnu, magazine, pays en trop) est écrit au-dessus de la réponse,
-jamais oublié en silence. Un modèle muet ou une réponse coupée laisse la place au suivant et n'est pas gardée en
-cache ; sans aucun modèle, le site reconnaît encore les noms et les numéros de la question.
+jamais oublié en silence. Quand un modèle tarde, le suivant part aussi et la première réponse
+lisible gagne ; une réponse coupée n'est ni rendue ni gardée en cache ; sans aucun modèle, le site reconnaît encore les noms et les numéros de la question.
 
 **Mesurer avant de changer** : `scripts/ask_bench.ts` pose 54 questions dont la réponse est connue, avec les
 vraies fonctions du site et le vrai service.
 
 ```bash
 IBB_DB=data/inducks.sqlite pnpm exec vitest run --config scripts/ask_bench.config.ts
-ASK_MODEL=@cf/zai-org/glm-4.7-flash IBB_DB=… pnpm exec vitest run --config scripts/ask_bench.config.ts
+ASK_MODEL=plan:@cf/zai-org/glm-4.7-flash IBB_DB=… pnpm exec vitest run --config scripts/ask_bench.config.ts
 ```
 
 Relevé du 24 décembre 2026 : 23 sur 24 pour les questions qui ont servi au réglage (l'ancien assistant SQL en

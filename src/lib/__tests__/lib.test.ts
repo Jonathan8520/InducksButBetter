@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ftsTrigram, ftsWords, highlight, norm, packCode, nameKey } from "../text";
 import { decodeSegment, routes, splitIssue } from "../routes";
 import { parseCollection } from "../collection";
-import { extractJson, extractSql, isReadOnly } from "../ai";
+import { extractJson, extractSql, isReadOnly, repairSql } from "../ai";
 import { closestInQuestion, plotWords, readPlan } from "../plan";
 import { buildMessages } from "../../../functions/_lib/askPrompt";
 import { bestKind, groupKindCounts, isKindFilter, kindSql } from "../kinds";
@@ -78,6 +78,8 @@ describe("assistant", () => {
     expect(isReadOnly("SELECT 1; DELETE FROM story")).toBe(false);
     expect(isReadOnly("SELECT 'drop table' AS x")).toBe(true);
     expect(isReadOnly("SELECT REPLACE(title, 'a', 'b') FROM story")).toBe(true);
+    expect(repairSql("SELECT * FROM character_top WHERE code='CB' AND kind = 'character'")).toBe("SELECT * FROM person_top WHERE code='CB' AND kind = 'character'");
+    expect(repairSql("SELECT * FROM character_top WHERE code='GY' AND kind = 'artist'")).toContain("character_top");
     expect(isReadOnly("REPLACE INTO story VALUES (1)")).toBe(false);
     expect(isReadOnly("WITH a AS (SELECT 1) REPLACE INTO story SELECT * FROM a")).toBe(false);
   });

@@ -617,6 +617,16 @@
   background: var(--surface);
   color: var(--ink-2);
 }
+.palette__close {
+  display: none;
+  height: 44px;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: var(--link, var(--ink));
+  font-size: var(--t-sm);
+  font-weight: 600;
+}
 .palette__list {
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -728,6 +738,9 @@
   }
   .palette__esc {
     display: none;
+  }
+  .palette__close {
+    display: block;
   }
 }
 

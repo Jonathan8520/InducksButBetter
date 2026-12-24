@@ -42,8 +42,10 @@ const BENCH = [GEMMA, GLM, LLAMA, "@cf/ibm-granite/granite-4.0-h-micro", "@cf/op
 const CACHE_SECONDS = 7 * 24 * 3600;
 /** Une vraie demande tient en quelques Ko (la plus longue : 14 résumés à relire). */
 const MAX_BODY = 20_000;
-/** Patience par modèle (ms) : un modèle muet laisse sa chance au suivant. */
+/** Au-delà, un modèle muet est abandonné (ms). */
 const PATIENCE_MS: Record<AskTask, number> = { plan: 11_000, recall: 9_000, pick: 9_000, sql: 18_000 };
+/** Le même modèle répond en une seconde, ou en dix. Passé ce délai, le suivant part aussi. */
+const LATE_MS: Record<AskTask, number> = { plan: 2_500, recall: 3_000, pick: 2_500, sql: 6_000 };
 
 const json = (body: unknown, status = 200, cache = "no-store") =>
   new Response(JSON.stringify(body), {
@@ -76,6 +78,49 @@ function inTime<T>(ms: number, work: Promise<T>): Promise<T> {
     timer = setTimeout(() => reject(new Error(`no answer in ${ms} ms`)), ms);
   });
   return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * La première réponse lisible. Le modèle suivant part quand le précédent échoue ou tarde ; le
+ * premier peut encore gagner.
+ */
+function firstUsable(task: AskTask, models: string[], run: (model: string) => Promise<unknown>): Promise<{ text: string; model: string }> {
+  return new Promise((resolve, reject) => {
+    const errors: string[] = [];
+    let next = 0;
+    let running = 0;
+    let done = false;
+    let late: ReturnType<typeof setTimeout> | undefined;
+    const start = () => {
+      clearTimeout(late);
+      if (done || next >= models.length) return;
+      const model = models[next++];
+      running++;
+      late = setTimeout(start, LATE_MS[task]);
+      inTime(PATIENCE_MS[task], run(model))
+        .then((out) => {
+          const text = textOf(out)
+            ?.replace(/<think>[\s\S]*?<\/think>/g, "")
+            .trim();
+          if (!text || !usable(task, text)) throw new Error(text ? "unreadable" : "empty");
+          if (done) return;
+          done = true;
+          clearTimeout(late);
+          resolve({ text, model });
+        })
+        .catch((err: unknown) => {
+          errors.push(`${model}: ${err instanceof Error ? err.message : String(err)}`);
+          running--;
+          if (done) return;
+          if (next < models.length) start();
+          else if (!running) {
+            clearTimeout(late);
+            reject(new Error(errors.join(" | ")));
+          }
+        });
+    };
+    start();
+  });
 }
 
 /**
@@ -122,36 +167,28 @@ export async function onRequestPost(context: Context): Promise<Response> {
   const known = await cache?.match(key).catch(() => undefined);
   if (known) return known;
 
-  const errors: string[] = [];
-  for (const model of forced ? [forced] : MODELS[body.task]) {
-    try {
-      const run = env.AI.run(model, {
+  const ai = env.AI;
+  try {
+    const answer = await firstUsable(body.task, forced ? [forced] : MODELS[body.task], async (model) =>
+      ai.run(model, {
         messages,
         max_tokens: MAX_TOKENS[body.task],
         temperature: 0,
         // Gemma et GLM réfléchissent par défaut : inutile ici, et la réflexion mangerait
         // toute la réponse (max_tokens).
         ...(/gemma|glm/.test(model) ? { chat_template_kwargs: { enable_thinking: false } } : {}),
-      });
-      const out = await inTime(PATIENCE_MS[body.task], run);
-      const text = textOf(out)
-        ?.replace(/<think>[\s\S]*?<\/think>/g, "")
-        .trim();
-      if (text && usable(body.task, text)) {
-        const res = json({ text, model }, 200, `public, max-age=${CACHE_SECONDS}`);
-        if (cache) {
-          const put = cache.put(key, res.clone()).catch(() => {});
-          if (context.waitUntil) context.waitUntil(put);
-          else await put;
-        }
-        return res;
-      }
-      errors.push(`${model}: ${text ? "unreadable" : "empty"}`);
-    } catch (err) {
-      errors.push(`${model}: ${err instanceof Error ? err.message : String(err)}`);
+      }),
+    );
+    const res = json(answer, 200, `public, max-age=${CACHE_SECONDS}`);
+    if (cache) {
+      const put = cache.put(key, res.clone()).catch(() => {});
+      if (context.waitUntil) context.waitUntil(put);
+      else await put;
     }
+    return res;
+  } catch (err) {
+    return json({ error: err instanceof Error ? err.message : String(err) }, 502);
   }
-  return json({ error: errors.join(" | ") }, 502);
 }
 
 export function onRequestGet(): Response {

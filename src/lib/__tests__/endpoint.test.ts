@@ -58,17 +58,12 @@ describe("/api/ask", () => {
     expect(calls).toHaveLength(2);
   });
 
-  it("n'attend pas un modèle muet", async () => {
+  it("fait partir le modèle suivant quand le premier tarde", async () => {
     vi.useFakeTimers();
-    let first = true;
-    reply = () => {
-      if (!first) return { response: PLAN };
-      first = false;
-      return new Promise(() => {});
-    };
+    reply = () => (calls.length === 1 ? new Promise(() => {}) : { response: PLAN });
     const pending = post({ task: "plan", q: "Picsou" });
     await vi.waitFor(() => expect(calls).toHaveLength(1)); // le calcul de la clé passe d'abord
-    await vi.advanceTimersByTimeAsync(12_000);
+    await vi.advanceTimersByTimeAsync(3_000);
     expect((await pending).status).toBe(200);
     expect(calls).toHaveLength(2);
   });

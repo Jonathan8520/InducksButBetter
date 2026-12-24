@@ -16,6 +16,7 @@ const es: DeepPartialStrings<typeof fr> & Record<string, unknown> = {
     universes: "Universos",
     series: "Series",
     collection: "Mi colección",
+    collectionShort: "Colección",
     lab: "Laboratorio SQL",
     settings: "Ajustes",
     about: "Acerca de",
@@ -148,6 +149,7 @@ const es: DeepPartialStrings<typeof fr> & Record<string, unknown> = {
     checkSql: "Calculado por el asistente a partir de la base de datos. Si tienes dudas, puedes comprobarlo:",
     openLab: "ver la consulta",
     offline: "El asistente no responde en este momento. Esto es lo que se encuentra con las palabras de tu pregunta.",
+    columns: { name: "Nombre", title: "Título", date: "Fecha", year: "Año", total: "Total", printings: "Publicaciones", countries: "Países", pages: "Páginas" },
   },
   where: {
     title: "Dónde leerla, {{country}}",
@@ -161,7 +163,7 @@ const es: DeepPartialStrings<typeof fr> & Record<string, unknown> = {
     title: "Duckdle, cuatro minijuegos al día",
     text: "Encuentra el intruso, ordena las páginas por fecha, adivina el título: con páginas reales de esta base de datos.",
     go: "Jugar",
-    creator: "¿Reconocerías su trazo?",
+    creator: "Reconocer a un dibujante, en Duckdle",
   },
   search: {
     title: "Búsqueda detallada",
@@ -536,7 +538,7 @@ const es: DeepPartialStrings<typeof fr> & Record<string, unknown> = {
     theme: { system: "Sistema", light: "Claro", dark: "Oscuro" },
     themeButton: "Tema: {{theme}}",
     ai: "Asistente",
-    aiLead: "Por defecto, el asistente del Laboratorio SQL usa un modelo alojado sin clave. Puedes usar tu propia clave: se queda en este navegador y solo se envía al proveedor que elijas.",
+    aiLead: "El asistente lee las preguntas de la barra de búsqueda y del Laboratorio SQL. Por defecto van a un modelo alojado por este sitio (Cloudflare) y, si no responde, a un servicio público (Pollinations). Puedes usar tu propia clave: se queda en este navegador y solo se envía al proveedor que elijas.",
     aiProvider: "Proveedor",
     aiAuto: "Automático, sin clave",
     providers: { groq: "Groq", openrouter: "OpenRouter", mistral: "Mistral", gemini: "Google Gemini" },

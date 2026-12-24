@@ -73,6 +73,17 @@ function Filters({ params, set }: { params: Params; set: (patch: Record<string, 
   const chars = (params.get("char") ?? "").split(",").filter(Boolean);
   const by = (params.get("by") ?? "").split(",").filter(Boolean);
   const [role, setRole] = useState<"any" | "write" | "draw">("any");
+  const names = useNames({ characters: chars, creators: by.map((x) => ({ code: x.split(":")[0] })) });
+  const picked = (list: string[], key: "char" | "by", label: (x: string) => string) =>
+    list.length > 0 && (
+      <div className="chips">
+        {list.map((x) => (
+          <Chip key={x} onRemove={() => set({ [key]: list.filter((y) => y !== x).join(",") || null })} removeLabel={t("search.removeFilter", { f: label(x) })}>
+            {label(x)}
+          </Chip>
+        ))}
+      </div>
+    );
 
   const countryOptions = useMemo(
     () =>
@@ -123,6 +134,7 @@ function Filters({ params, set }: { params: Params; set: (patch: Record<string, 
           }
           onPick={(s) => !chars.includes(s.value) && set({ char: [...chars, s.value].join(",") })}
         />
+        {picked(chars, "char", (x) => names.data?.c.get(x) ?? x)}
       </fieldset>
 
       <fieldset className="filters__group">
@@ -153,6 +165,10 @@ function Filters({ params, set }: { params: Params; set: (patch: Record<string, 
             if (!by.some((b) => b.split(":")[0] === s.value)) set({ by: [...by, entry].join(",") });
           }}
         />
+        {picked(by, "by", (x) => {
+          const [code, r] = x.split(":");
+          return (names.data?.p.get(code) ?? code) + (r ? ` (${t(r === "write" ? "search.roleWrite" : "search.roleDraw").toLowerCase()})` : "");
+        })}
       </fieldset>
 
       <fieldset className="filters__group filters__row">

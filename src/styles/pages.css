@@ -659,11 +659,22 @@
   color: #b9c3dd;
 }
 
+/* Le bandeau suit les marges de la page (.main), qui changent à 720 puis 900 px. */
+@media (min-width: 720px) {
+  .hero {
+    margin-top: calc(var(--s-6) * -1);
+    padding-inline: max(28px, 50vw - var(--content) / 2);
+  }
+}
+@media (min-width: 900px) {
+  .hero {
+    padding-inline: max(40px, 50vw - var(--content) / 2);
+  }
+}
 @media (min-width: 960px) {
   .hero {
     grid-template-columns: minmax(0, 1fr) 420px;
     gap: var(--s-7);
-    margin-top: calc(var(--s-6) * -1);
     padding-block: var(--s-7) var(--s-6);
   }
   .hero__fan {
@@ -1567,7 +1578,7 @@
   padding: 0;
   list-style: none;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
   gap: 0 32px;
 }
 .country-list a {
@@ -1699,7 +1710,7 @@
   padding: 0;
   list-style: none;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr));
   gap: 0 28px;
 }
 .people-list a {

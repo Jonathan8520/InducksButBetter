@@ -152,7 +152,8 @@ function Publications({ sid, total }: { sid: number; total: number }) {
         <div className="pub-groups">
           {groups.map(([cc, list], i) => (
             <Disclosure
-              key={cc}
+              // Changer de pays dans « Où la lire » rouvre la liste sur le nouveau.
+              key={`${cc} ${cc === home}`}
               defaultOpen={i === 0 || groups.length <= 2}
               title={
                 <>

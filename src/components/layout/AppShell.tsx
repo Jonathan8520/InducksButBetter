@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { Link, useLocation, useNavigationType } from "react-router-dom";
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowUpRight, ChevronDown, Compass, Moon, Search, Sun, SunMoon } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -195,7 +195,7 @@ function TabBar() {
     return (
       <Link to={item.to} className={`tabbar__item${active ? " is-active" : ""}`} aria-current={active ? "page" : undefined}>
         <Icon size={21} strokeWidth={1.8} />
-        <span>{t(`nav.${item.key}`)}</span>
+        <span>{t(item === COLLECTION ? "nav.collectionShort" : `nav.${item.key}`)}</span>
       </Link>
     );
   };
@@ -268,7 +268,7 @@ function Shortcuts() {
 
 export function AppShell({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -292,6 +292,13 @@ export function AppShell({ children }: { children: ReactNode }) {
   useEffect(() => {
     window.scrollTo({ top: 0 });
   }, [pathname]);
+  // Une autre question sur la même page : ses résultats commencent en haut. Pas en revenant en arrière.
+  const q = new URLSearchParams(search).get("q");
+  const back = useNavigationType() === "POP";
+  useEffect(() => {
+    if (!back) window.scrollTo({ top: 0 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [q]);
 
   return (
     <div className="app">

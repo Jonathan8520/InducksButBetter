@@ -31,6 +31,17 @@ export function extractSql(text: string): string | null {
   return (semi === -1 ? sql : sql.slice(0, semi)).trim();
 }
 
+/**
+ * Les deux tables de classements se ressemblent, et le modèle prend parfois l'une pour l'autre. La
+ * colonne kind ne laisse aucun doute : « character » n'existe que chez les auteurs, « artist » et
+ * « writer » que chez les personnages.
+ */
+export function repairSql(sql: string): string {
+  if (/\bcharacter_top\b/i.test(sql) && /'character'/.test(sql) && !/\bperson_top\b/i.test(sql)) return sql.replace(/\bcharacter_top\b/gi, "person_top");
+  if (/\bperson_top\b/i.test(sql) && /'(?:artist|writer)'/.test(sql) && !/\bcharacter_top\b/i.test(sql)) return sql.replace(/\bperson_top\b/gi, "character_top");
+  return sql;
+}
+
 export function isReadOnly(sql: string): boolean {
   const s = blank(sql).toUpperCase();
   if (!/^\s*(WITH|SELECT)\b/.test(s)) return false;

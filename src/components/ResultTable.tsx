@@ -72,6 +72,9 @@ const GROUPS: Record<string, string> = {
   stories: "stories", issues: "issues", publications: "publications", characters: "characters",
 };
 
+/** Les noms de colonnes demandés à l'assistant (functions/_lib/askPrompt.ts). */
+const COLUMNS = ["name", "title", "date", "year", "total", "printings", "countries", "pages"];
+
 function FriendlyTable({ result }: { result: QueryResult }) {
   const { t } = useTranslation();
   const shown = result.columns.filter((c) => !CODES.includes(c));
@@ -79,7 +82,8 @@ function FriendlyTable({ result }: { result: QueryResult }) {
   const name = columns.find((c) => result.rows.some((r) => typeof r[c] === "string"));
   const heading = (c: string) => {
     const group = GROUPS[c === name ? (CODES.find((x) => result.columns.includes(x)) ?? c) : c];
-    return group ? t(`palette.groups.${group}`) : c.replace(/_/g, " ");
+    if (group) return t(`palette.groups.${group}`);
+    return COLUMNS.includes(c.toLowerCase()) ? t(`ask.columns.${c.toLowerCase()}`) : c.replace(/_/g, " ");
   };
   // Une seule valeur : la réponse, en grand.
   if (result.rows.length === 1 && columns.length === 1) return <p className="ask-figure">{pretty(result.rows[0][columns[0]])}</p>;

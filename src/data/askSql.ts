@@ -3,7 +3,7 @@
  * requête, elle s'exécute en lecture seule, et une erreur de SQLite lui est renvoyée une fois.
  */
 import { query, type QueryResult } from "../db/client";
-import { ask, extractSql, isReadOnly } from "../lib/ai";
+import { ask, extractSql, isReadOnly, repairSql } from "../lib/ai";
 
 export interface SqlAnswer {
   sql: string;
@@ -20,7 +20,7 @@ export async function askSql(q: string, options: { hints?: string; signal?: Abor
   let last: SqlAnswer | null = null;
   for (let attempt = 0; attempt < 2; attempt++) {
     const answer = await ask({ task: "sql", q, hints, previous, error }, signal);
-    const sql = extractSql(answer.text);
+    const sql = repairSql(extractSql(answer.text) ?? "");
     if (!sql || !isReadOnly(sql)) return last;
     onSql?.(sql);
     try {

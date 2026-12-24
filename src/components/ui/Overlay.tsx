@@ -14,6 +14,12 @@ const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 function useOverlayBehaviour(open: boolean, onClose: () => void, panel: React.RefObject<HTMLElement | null>) {
+  // `onClose` est souvent recréée à chaque rendu : l'effet n'en dépend pas, sinon taper dans un
+  // champ du panneau rendrait le curseur au premier bouton.
+  const close = useRef(onClose);
+  useEffect(() => {
+    close.current = onClose;
+  });
   useEffect(() => {
     if (!open) return;
     const previous = document.activeElement as HTMLElement | null;
@@ -28,7 +34,7 @@ function useOverlayBehaviour(open: boolean, onClose: () => void, panel: React.Re
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.stopPropagation();
-        onClose();
+        close.current();
       } else if (e.key === "Tab" && panel.current) {
         const items = [...panel.current.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
           (x) => x.offsetParent !== null,
@@ -52,7 +58,7 @@ function useOverlayBehaviour(open: boolean, onClose: () => void, panel: React.Re
       document.body.style.overflow = overflow;
       previous?.focus?.({ preventScroll: true });
     };
-  }, [open, onClose, panel]);
+  }, [open, panel]);
 }
 
 interface DialogProps {

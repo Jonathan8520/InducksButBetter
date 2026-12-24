@@ -16,6 +16,7 @@ const nl: DeepPartialStrings<typeof fr> & Record<string, unknown> = {
     universes: "Universums",
     series: "Reeksen",
     collection: "Mijn collectie",
+    collectionShort: "Collectie",
     lab: "SQL-lab",
     settings: "Instellingen",
     about: "Over",
@@ -148,6 +149,7 @@ const nl: DeepPartialStrings<typeof fr> & Record<string, unknown> = {
     checkSql: "Door de assistent berekend op basis van de database. Bij twijfel kun je de query nalezen:",
     openLab: "query bekijken",
     offline: "De assistent antwoordt op dit moment niet. Dit leveren de woorden uit je vraag op.",
+    columns: { name: "Naam", title: "Titel", date: "Datum", year: "Jaar", total: "Totaal", printings: "Uitgaven", countries: "Landen", pages: "Pagina's" },
   },
   where: {
     title: "Waar te lezen: {{country}}",
@@ -161,7 +163,7 @@ const nl: DeepPartialStrings<typeof fr> & Record<string, unknown> = {
     title: "Duckdle, elke dag vier spelletjes",
     text: "Vind de vreemde eend in de bijt, zet pagina's op datum, raad de titel: met echte pagina's uit deze database.",
     go: "Spelen",
-    creator: "Zou je deze stijl herkennen?",
+    creator: "Tekenaars herkennen, op Duckdle",
   },
   search: {
     title: "Uitgebreid zoeken",
@@ -536,7 +538,7 @@ const nl: DeepPartialStrings<typeof fr> & Record<string, unknown> = {
     theme: { system: "Systeem", light: "Licht", dark: "Donker" },
     themeButton: "Thema: {{theme}}",
     ai: "Assistent",
-    aiLead: "Standaard gebruikt de assistent van het SQL-lab een gehost model zonder sleutel. Je kunt je eigen sleutel invullen: die blijft in deze browser en wordt alleen naar de gekozen aanbieder gestuurd.",
+    aiLead: "De assistent leest de vragen uit de zoekbalk en het SQL-lab. Standaard gaan ze naar een model dat deze site host (Cloudflare) en, als dat niet antwoordt, naar een openbare dienst (Pollinations). Je kunt je eigen sleutel invullen: die blijft in deze browser en wordt alleen naar de gekozen aanbieder gestuurd.",
     aiProvider: "Aanbieder",
     aiAuto: "Automatisch, zonder sleutel",
     providers: { groq: "Groq", openrouter: "OpenRouter", mistral: "Mistral", gemini: "Google Gemini" },

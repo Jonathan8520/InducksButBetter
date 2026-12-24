@@ -17,7 +17,7 @@ import { InducksText } from "../components/InducksText";
 import { ButtonLink } from "../components/ui/Button";
 import { Cover } from "../components/ui/Media";
 import { Empty, Spinner } from "../components/ui/States";
-import { answerOffline, answerQuestion, searchParams, sqlHints, type Answer, type Resolved, type Stage } from "../data/ask";
+import { answerOffline, answerQuestion, namedExactly, searchParams, sqlHints, type Answer, type Resolved, type Stage } from "../data/ask";
 import { askSql } from "../data/askSql";
 import { omniSearch } from "../data/omni";
 import { searchStories, hasCriteria, type SearchFilters } from "../data/search";
@@ -32,11 +32,12 @@ import { routes } from "../lib/routes";
 async function direct(q: string) {
   // Une phrase entière n'est le nom de personne.
   if (q.split(/\s+/).length > 5) return [];
-  const d = await omniSearch(q);
+  const [d, names] = await Promise.all([omniSearch(q), namedExactly(q)]);
   const nq = norm(q);
   const out: { to: string; label: string; kind: string }[] = [];
-  for (const p of d.people) if (norm(p.name) === nq) out.push({ to: routes.creator(p.code), label: p.name, kind: "people" });
-  for (const c of d.characters) if (norm(c.name) === nq) out.push({ to: routes.character(c.code), label: c.name, kind: "characters" });
+  const local = await characterNames(names.characters.map((c) => c.code));
+  for (const c of names.characters) out.push({ to: routes.character(c.code), label: local.get(c.code) ?? c.name, kind: "characters" });
+  for (const p of names.people) out.push({ to: routes.creator(p.code), label: p.name, kind: "people" });
   for (const p of d.publications) if (norm(p.title) === nq) out.push({ to: routes.publication(p.code), label: p.title, kind: "publications" });
   for (const s of d.series) if (norm(s.name) === nq) out.push({ to: routes.subseries(s.code), label: s.name, kind: "series" });
   const [issue] = d.issues;
@@ -178,6 +179,7 @@ function Thinking({ label }: { label: string }) {
 
 function Result({ q, a }: { q: string; a: Answer }) {
   const { t } = useTranslation();
+  if (a.type === "story") return <Navigate to={routes.story(a.storycode)} replace />;
   if (a.type === "issues") {
     // Un seul numéro porte ce nom : autant l'ouvrir.
     if (a.sure) return <Navigate to={routes.issue(a.issues[0].issuecode, a.issues[0].publicationcode)} replace />;
@@ -325,7 +327,7 @@ export default function Ask() {
             ))}
           </ul>
         </div>
-      ) : answer.isPending ? (
+      ) : answer.isPending || quick.isPending ? (
         <>
           <Thinking label={t(stage === "reading" ? "ask.thinking" : "ask.searching")} />
           <StoryRowSkeleton n={5} />
