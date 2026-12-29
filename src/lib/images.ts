@@ -11,7 +11,7 @@
 // Quand inducks.org ne répond pas, la même image est demandée à Duck Database
 // (duckdatabase.org), un autre site de fans qui garde sa propre copie des images d'Inducks.
 // Son relais ne sert que l'image d'origine (pas les adresses « thumbnails »), en largeur 320
-// ou 640, ou en taille réelle sans largeur.
+// ou 640.
 //
 // Enfin, notre propre copie (mirror/ : une VM qui recopie les vignettes d'Inducks en WebP de
 // 240 px) ne dépend de personne. Une fois remplie, elle sert en premier pour les vignettes ;
@@ -22,7 +22,7 @@ const INDUCKS_HR = "https://inducks.org/hr.php";
 const DUCKDB_IMAGE = "https://duckdatabase.org/api/catalog-image";
 export const MIRROR = "https://ibb.141-253-117-231.sslip.io";
 
-export type ImageSize = "thumb" | "medium" | "full";
+export type ImageSize = "thumb" | "medium";
 
 function sourceUrl(img: string): { site: string; path: string } {
   const i = img.indexOf("|");
@@ -30,9 +30,8 @@ function sourceUrl(img: string): { site: string; path: string } {
   return { site: img.slice(0, i), path: img.slice(i + 1) };
 }
 
-function hr(url: string, small: boolean) {
-  return `${INDUCKS_HR}?image=${encodeURIComponent(url)}${small ? "&normalsize=1" : ""}`;
-}
+/** « normalsize » : 400 px de haut au plus. Sans lui, Inducks répond « Access denied » au public. */
+const hr = (url: string) => `${INDUCKS_HR}?image=${encodeURIComponent(url)}&normalsize=1`;
 
 /** Adresse de l'image d'origine, telle qu'Inducks la nomme. */
 function originalUrl(img: string): string {
@@ -53,8 +52,7 @@ export function mirrorUrl(img: unknown): string | null {
 /** La même image chez Duck Database. */
 export function duckDatabaseUrl(img: unknown, size: ImageSize): string | null {
   if (typeof img !== "string" || !img) return null;
-  const width = size === "thumb" ? "&width=320" : size === "medium" ? "&width=640" : "";
-  return `${DUCKDB_IMAGE}?image=${encodeURIComponent(originalUrl(img))}${width}`;
+  return `${DUCKDB_IMAGE}?image=${encodeURIComponent(originalUrl(img))}&width=${size === "thumb" ? 320 : 640}`;
 }
 
 // Inducks en panne : chaque image attendrait son échec avant d'essayer Duck Database. Après
@@ -189,7 +187,7 @@ export function isSourceDown(src: string | null | undefined, now = Date.now()): 
  * encore vérifiée, pour la copie) passe à la fin.
  */
 export function imageSources(img: unknown, size: ImageSize, now = Date.now()): string[] {
-  const inducks = size === "thumb" ? thumbUrl(img) : size === "medium" ? mediumUrl(img) : fullUrl(img);
+  const inducks = size === "thumb" ? thumbUrl(img) : mediumUrl(img);
   const duckdb = duckDatabaseUrl(img, size);
   if (!inducks || !duckdb) return [];
   const urls: Record<Source, string | null> = { inducks, duckdb, mirror: mirrorUrl(img) };
@@ -205,22 +203,14 @@ export function imageSources(img: unknown, size: ImageSize, now = Date.now()): s
 export function thumbUrl(img: unknown): string | null {
   if (typeof img !== "string" || !img) return null;
   const { site, path } = sourceUrl(img);
-  if (site.startsWith("thumbnails")) return hr(`${OUTDUCKS}/${site}/${path}`, true);
-  return hr(`${OUTDUCKS}/thumbnails/${site}/${path}`, true);
+  if (site.startsWith("thumbnails")) return hr(`${OUTDUCKS}/${site}/${path}`);
+  return hr(`${OUTDUCKS}/thumbnails/${site}/${path}`);
 }
 
-/** Image en taille réelle (zoom). */
-export function fullUrl(img: unknown): string | null {
-  if (typeof img !== "string" || !img) return null;
-  const { site, path } = sourceUrl(img);
-  if (site === "webusers") return hr(`${OUTDUCKS}/webusers/webusers/${path}`, false);
-  return hr(`${OUTDUCKS}/${site}/${path}`, false);
-}
-
-/** Image intermédiaire (fiche d'histoire, couverture d'un numéro). */
+/** Image des fiches et du zoom : 400 px de haut au plus. */
 export function mediumUrl(img: unknown): string | null {
   if (typeof img !== "string" || !img) return null;
   const { site, path } = sourceUrl(img);
-  if (site === "webusers") return hr(`${OUTDUCKS}/webusers/webusers/${path}`, true);
-  return hr(`${OUTDUCKS}/${site}/${path}`, true);
+  if (site === "webusers") return hr(`${OUTDUCKS}/webusers/webusers/${path}`);
+  return hr(`${OUTDUCKS}/${site}/${path}`);
 }

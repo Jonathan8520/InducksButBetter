@@ -1353,10 +1353,22 @@
   display: grid;
   place-items: center;
 }
+/* Le scan ne fait que 400 px de haut : il remplit l'écran quand même, pour lire les bulles. */
 .zoom__body img {
-  max-height: 72vh;
   width: auto;
-  border-radius: var(--r-cover);
+  max-width: 100%;
+  height: calc(100vh - 120px);
+  height: calc(100dvh - 120px);
+  object-fit: contain;
+}
+.dialog.zoom {
+  width: fit-content;
+  max-width: 100%;
+  max-height: 100%;
+}
+.overlay:has(> .zoom) {
+  align-items: center;
+  padding: 0;
 }
 
 /* Numéro ---------------------------------------------------------------------------------- */

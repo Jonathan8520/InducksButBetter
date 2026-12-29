@@ -150,8 +150,8 @@ export function Avatar({ name, code, size = 40, photo }: { name: string; code: s
   );
 }
 
-/** Image en taille réelle (fenêtre de zoom), avec le même repli que les couvertures. */
+/** L'image de la fiche, agrandie à l'écran : Inducks n'en donne pas de plus grande au public. */
 export function FullImage({ img, alt }: { img: unknown; alt: string }) {
-  const { src, imgProps } = useImage(img, "full");
+  const { src, imgProps } = useImage(img, "medium");
   return imgProps ? <img key={src} {...imgProps} alt={alt} decoding="async" /> : null;
 }

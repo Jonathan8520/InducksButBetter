@@ -70,11 +70,14 @@ describe("images", () => {
   it("demande l'image d'origine à Duck Database, jamais la vignette d'Inducks", () => {
     expect(duckDatabaseUrl(img, "thumb")).toBe(`https://duckdatabase.org/api/catalog-image?image=${original}&width=320`);
     expect(duckDatabaseUrl(img, "medium")).toBe(`https://duckdatabase.org/api/catalog-image?image=${original}&width=640`);
-    expect(duckDatabaseUrl(img, "full")).toBe(`https://duckdatabase.org/api/catalog-image?image=${original}`);
     expect(duckDatabaseUrl("it|tg/0209/it_tg_0209a_001.jpg", "thumb")).toContain(
       encodeURIComponent("https://outducks.org/it/tg/0209/it_tg_0209a_001.jpg"),
     );
     expect(duckDatabaseUrl(null, "thumb")).toBeNull();
+  });
+
+  it("ne demande jamais à Inducks la grande taille, qu'il refuse au public", () => {
+    for (const size of ["thumb", "medium"] as const) for (const x of [img, "it|tg/0209/it_tg_0209a_001.jpg"]) expect(imageSources(x, size, 1_000_000)[0]).toMatch(/&normalsize=1$/);
   });
 
   it("essaie Inducks d'abord, puis Duck Database ; l'inverse après plusieurs échecs d'Inducks", () => {
